@@ -987,8 +987,8 @@ PHONY += prepare0
 ifeq ($(KBUILD_EXTMOD),)
 core-y		+= kernel/ certs/ mm/ fs/ ipc/ security/ crypto/ block/
 
-# k419-hybrid: BCM platform/driver integration (see work/k419-hybrid/REPORT.md)
-include $(srctree)/../bcmkernel/Makefile.k419
+# k419-hybrid: self-contained BCM platform/driver integration.
+include $(srctree)/vendor/broadcom/bcmkernel/Makefile.k419
 
 vmlinux-dirs	:= $(patsubst %/,%,$(filter %/, $(init-y) $(init-m) \
 		     $(core-y) $(core-m) $(drivers-y) $(drivers-m) \

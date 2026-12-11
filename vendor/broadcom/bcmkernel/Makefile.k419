@@ -1,0 +1,30 @@
+# BCM platform integration for the k419 hybrid kernel build.
+#
+# Included from the kernel top-level Makefile. It mirrors what the HND
+# build system passes to the kernel (make.common + bcmkernel/Makefile.brcm_pre)
+# for the GPL driver subset vendored under vendor/broadcom.
+#
+# Header/tool variables use absolute source paths. core-y deliberately stays
+# relative to the kernel root so O= builds write objects only below objtree.
+
+BRCMDRIVERS_DIR		:= $(srctree)/vendor/broadcom/bcmdrivers
+BRCM_BOARD		:= bcm963xx
+BRCM_CHIP		:= 6858
+KERNEL_DIR		:= $(srctree)
+
+INC_BRCMDRIVER_PUB_PATH	:= $(BRCMDRIVERS_DIR)/opensource/include
+INC_BRCMSHARED_PUB_PATH	:= $(srctree)/vendor/broadcom/shared/opensource/include
+INC_BRCMBOARDPARMS_PATH	:= $(BRCMDRIVERS_DIR)/opensource/include
+
+export BRCMDRIVERS_DIR BRCM_BOARD BRCM_CHIP KERNEL_DIR
+export INC_BRCMDRIVER_PUB_PATH INC_BRCMSHARED_PUB_PATH INC_BRCMBOARDPARMS_PATH
+
+LINUXINCLUDE	+= -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) \
+		   -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc \
+		   -I$(BRCMDRIVERS_DIR)/broadcom/include/$(BRCM_BOARD) \
+		   -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) \
+		   -I$(srctree)/vendor/broadcom/bcmkernel/include \
+		   -I$(srctree)/vendor/broadcom/bcmkernel/include/uapi
+
+# Build the vendored bcmdrivers as part of vmlinux, with output under O=.
+core-y		+= vendor/broadcom/bcmdrivers/

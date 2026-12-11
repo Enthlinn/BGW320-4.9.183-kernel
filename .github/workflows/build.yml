@@ -1,0 +1,69 @@
+name: build-bgw320-kernel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bgw320-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-11 g++-11 make bc bison flex libssl-dev libncurses-dev \
+            libelf-dev xz-utils ca-certificates curl gzip tar
+
+      - name: Download and verify toolchain-v1 assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/bgw320-tools/assets"
+          toolroot="$RUNNER_TEMP/bgw320-tools/root"
+          mkdir -p "$assets" "$toolroot/bin"
+          gh release download toolchain-v1 \
+            --repo "$GITHUB_REPOSITORY" --dir "$assets" \
+            --pattern 'gcc-5.5.0-nolibc.tar.gz' \
+            --pattern 'hostlibs.tar.gz' \
+            --pattern 'cmplzma-x86_64' \
+            --pattern 'lzmacmd-x86_64' \
+            --pattern 'SHA256SUMS'
+          (cd "$assets" && sha256sum -c SHA256SUMS)
+          tar --numeric-owner -xzf "$assets/gcc-5.5.0-nolibc.tar.gz" -C "$toolroot"
+          tar --numeric-owner -xzf "$assets/hostlibs.tar.gz" -C "$toolroot"
+          install -m 0755 "$assets/cmplzma-x86_64" "$toolroot/bin/cmplzma"
+          install -m 0755 "$assets/lzmacmd-x86_64" "$toolroot/bin/lzmacmd"
+          echo "TOOLROOT=$toolroot" >> "$GITHUB_ENV"
+          echo "CMPLZMA=$toolroot/bin/cmplzma" >> "$GITHUB_ENV"
+
+      - name: Build Image, DTB and vmlinux.lz
+        run: bash scripts/build-bgw320.sh
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bgw320-505-kernel-${{ github.sha }}
+          path: |
+            out/Image
+            out/System.map
+            out/bgw320-505.dtb
+            out/.config
+            out/vmlinux.lz
+            out/SHA256SUMS
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
