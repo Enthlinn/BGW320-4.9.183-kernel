@@ -1,0 +1,6 @@
+This is a dummy file to please the OpenWrt build system which no longer
+supports 4.19. Until we have found a better solution, this will please the
+OpenWrt build system. Since the kernel or the modules compiled from this repo
+never end up in the image that ends up on the device, the effort spent on
+maintaining the package dependency hierarchy for 4.19 in the OpenWrt build
+system is futile.
