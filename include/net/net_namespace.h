@@ -133,7 +133,13 @@ struct net {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct netns_ct		ct;
 #endif
-#if defined(CONFIG_NF_TABLES) || defined(CONFIG_NF_TABLES_MODULE)
+	/*
+	 * k419: Image #11 was built with CONFIG_NF_TABLES=n, so struct net has
+	 * no 'nft' member and its size/layout must stay identical for module
+	 * ABI.  nf_tables.ko keeps struct netns_nftables in a pernet id
+	 * (nft_pernet(), net_generic) instead of this field.
+	 */
+#if defined(CONFIG_NF_TABLES_LEGACY_STRUCT_NET)
 	struct netns_nftables	nft;
 #endif
 #if IS_ENABLED(CONFIG_NF_DEFRAG_IPV6)

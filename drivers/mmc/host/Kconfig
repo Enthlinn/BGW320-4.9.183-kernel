@@ -311,6 +311,7 @@ config MMC_SDHCI_SPEAR
 
 config MMC_SDHCI_BCM63xx
 	tristate "SDHCI support on Broadcom DSL/PON CPE device"
+	depends on BCM_KF_EMMC
 	depends on MMC_SDHCI && MMC_SDHCI_PLTFM
 	help
 	  This selects the Secure Digital Host Controller Interface (SDHCI)

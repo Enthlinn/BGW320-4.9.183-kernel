@@ -700,11 +700,14 @@ static void bcm_console_write(struct console *co, const char *s,
 			      unsigned int count)
 {
 	struct uart_port *port;
+#if !defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) || !defined(CONFIG_BCM_PRINTK_INT_ENABLED)
 	unsigned long flags;
 	int locked;
+#endif
 
 	port = &ports[co->index];
 
+#if !defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) || !defined(CONFIG_BCM_PRINTK_INT_ENABLED)
 	local_irq_save(flags);
 	if (port->sysrq) {
 		/* bcm_uart_interrupt() already took the lock */
@@ -715,6 +718,7 @@ static void bcm_console_write(struct console *co, const char *s,
 		spin_lock(&port->lock);
 		locked = 1;
 	}
+#endif
 
 	/* call helper to deal with \r\n */
 	uart_console_write(port, s, count, bcm_console_putchar);
@@ -722,9 +726,11 @@ static void bcm_console_write(struct console *co, const char *s,
 	/* and wait for char to be transmitted */
 	wait_for_xmitr(port);
 
+#if !defined(CONFIG_BCM_KF_PRINTK_INT_ENABLED) || !defined(CONFIG_BCM_PRINTK_INT_ENABLED)
 	if (locked)
 		spin_unlock(&port->lock);
 	local_irq_restore(flags);
+#endif
 }
 
 /*

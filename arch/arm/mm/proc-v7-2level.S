@@ -19,12 +19,23 @@
 #define TTB_IRGN_WT	((1 << 0) | (0 << 6))
 #define TTB_IRGN_WB	((1 << 0) | (1 << 6))
 
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* PTWs cacheable, inner WB shareable, outer WB shareable */
+#define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_S|TTB_RGN_OC_WB
+#define PMD_FLAGS_UP	PMD_SECT_WB|PMD_SECT_S
+#else
 /* PTWs cacheable, inner WB not shareable, outer WB not shareable */
 #define TTB_FLAGS_UP	TTB_IRGN_WB|TTB_RGN_OC_WB
 #define PMD_FLAGS_UP	PMD_SECT_WB
+#endif
 
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* PTWs cacheable, inner WBWA shareable, outer WBWA shareable */
+#define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_RGN_OC_WBWA
+#else
 /* PTWs cacheable, inner WBWA shareable, outer WBWA not shareable */
 #define TTB_FLAGS_SMP	TTB_IRGN_WBWA|TTB_S|TTB_NOS|TTB_RGN_OC_WBWA
+#endif
 #define PMD_FLAGS_SMP	PMD_SECT_WBWA|PMD_SECT_S
 
 /*
@@ -137,8 +148,14 @@ ENDPROC(cpu_v7_set_pte_ext)
 	 *   NS1 = PRRR[19] = 1		- normal shareable property
 	 *   NOS = PRRR[24+n] = 1	- not outer shareable
 	 */
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) && defined(CONFIG_BCM_GLB_COHERENCY)
+/* All NOS - Outer Shareable, Write-Back, Write-Allocate */
+.equ	PRRR,	0xa81a8
+.equ	NMRR,	0x555540e0
+#else
 .equ	PRRR,	0xff0a81a8
 .equ	NMRR,	0x40e040e0
+#endif
 
 	/*
 	 * Macro for setting up the TTBRx and TTBCR registers.

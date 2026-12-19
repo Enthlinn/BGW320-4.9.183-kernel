@@ -44,6 +44,7 @@ written consent.
 #include <bcm_bca_extintr.h>
 #include <linux/pinctrl/consumer.h>
 #include "bcmsfp.h"
+#include "bcmsfp_i2c.h"
 #include "trxbus.h"
 
 
@@ -552,6 +553,7 @@ static void sfp_module_tx_disable_set(struct sfp_data *psfp, int value)
 static void sfp_sm_mod_present(struct sfp_data *psfp)
 {
     trxbus_module_present(psfp->i2c->nr, psfp->dev, 0);
+    bcm_sfp_notifier_call(SFP_STATUS_INSERTED, psfp->i2c->nr);
 }
 
 static void sfp_sm_mod_remove(struct sfp_data *psfp)
@@ -562,6 +564,7 @@ static void sfp_sm_mod_remove(struct sfp_data *psfp)
         sfp_module_tx_power_set(psfp, 0);
 
     trxbus_module_removed(psfp->i2c->nr);
+    bcm_sfp_notifier_call(SFP_STATUS_REMOVED, psfp->i2c->nr);
     memset(&psfp->eeprom, 0, sizeof(struct sfp_eeprom));
 
     dev_info(psfp->dev, "module removed\n");
@@ -1222,4 +1225,3 @@ EXPORT_SYMBOL(sfp_mon_write_buf);
 module_init(bcm_sfp_init);
 module_exit(bcm_sfp_uninit);
 MODULE_LICENSE("GPL");
-

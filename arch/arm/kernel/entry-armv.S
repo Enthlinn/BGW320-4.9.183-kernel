@@ -430,7 +430,12 @@ ENDPROC(__fiq_abt)
 	@ if it was interrupted in a critical region.  Here we
 	@ perform a quick test inline since it should be false
 	@ 99.9999% of the time.  The rest is done out of line.
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+	ldr	r0, =TASK_SIZE
+	cmp	r4, r0
+#else
 	cmp	r4, #TASK_SIZE
+#endif
 	blhs	kuser_cmpxchg64_fixup
 #endif
 #endif

@@ -387,6 +387,14 @@ static int __init watchdog_deferred_registration(void)
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_WDT)
+void watchdog_force_disable( void )
+{
+	watchdog_dev_force_disable();
+}
+EXPORT_SYMBOL_GPL(watchdog_force_disable);
+#endif
+
 static int __init watchdog_init(void)
 {
 	int err;

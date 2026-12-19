@@ -47,16 +47,40 @@ void *module_alloc(unsigned long size)
 	if (IS_ENABLED(CONFIG_ARM_MODULE_PLTS))
 		gfp_mask |= __GFP_NOWARN;
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
+	p = __vmalloc_node_range(size, MODULE_ALIGN, MODULES_VADDR, MODULES_END,
+#else
 	p = __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
+#endif
 				gfp_mask, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 	if (!IS_ENABLED(CONFIG_ARM_MODULE_PLTS) || p)
 		return p;
+#if defined(CONFIG_BCM_KF_ARM_KASAN) && defined(CONFIG_KASAN)
+	return __vmalloc_node_range(size, PAGE_SIZE,  VMALLOC_START, VMALLOC_END,
+#else
 	return __vmalloc_node_range(size, 1,  VMALLOC_START, VMALLOC_END,
+#endif
 				GFP_KERNEL, PAGE_KERNEL_EXEC, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
 #endif
+
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+bool module_init_section(const char *name)
+{
+	return strstarts(name, ".init") ||
+		strstarts(name, ".ARM.extab.init") ||
+		strstarts(name, ".ARM.exidx.init");
+}
+
+bool module_exit_section(const char *name)
+{
+	return strstarts(name, ".exit") ||
+		strstarts(name, ".ARM.extab.exit") ||
+		strstarts(name, ".ARM.exidx.exit");
+}
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 
 int
 apply_relocate(Elf32_Shdr *sechdrs, const char *strtab, unsigned int symindex,

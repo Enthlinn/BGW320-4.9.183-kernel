@@ -131,6 +131,39 @@ void (*__initdata late_time_init)(void);
 
 /* Untouched command line saved by arch-specific code. */
 char __initdata boot_command_line[COMMAND_LINE_SIZE];
+#if defined(CONFIG_BCM_KF_DM_CREATE_BACKPORT)
+char __initdata redacted_command_line[COMMAND_LINE_SIZE];
+
+static void __init redact_command_line(char * redacted_command_line);
+
+static void __init redact_command_line(char * redacted_command_line)
+{
+	char *firsthex, *nothex, *c, *r;
+	strcpy(redacted_command_line, boot_command_line);
+	firsthex = NULL;
+	for (c = redacted_command_line ; *c != '\0' ; c++) {
+		if  (
+		((*c >= '0') && (*c <= '9')) 
+		|| ((*c >= 'a') && (*c <= 'f')) 
+		|| ((*c >= 'A') && (*c <= 'F')) 
+		) {
+			if (firsthex == NULL) {
+				firsthex = c;
+			}
+		} else {
+			nothex = c;
+			if ((firsthex != NULL) && (nothex - firsthex > 40))
+			{
+				for (r = firsthex ; r < nothex ; r++) {
+					*r = '*';
+				}
+			}
+			firsthex = NULL;
+		}
+	}
+}
+
+#endif
 /* Untouched saved command line (eg. for /proc) */
 char *saved_command_line;
 /* Command line for parameter parsing */
@@ -565,8 +598,12 @@ asmlinkage __visible void __init start_kernel(void)
 
 	build_all_zonelists(NULL);
 	page_alloc_init();
-
+#if defined(CONFIG_BCM_KF_DM_CREATE_BACKPORT)
+	redact_command_line(redacted_command_line);
+	pr_notice("Kernel command line: %s\n", redacted_command_line);
+#else
 	pr_notice("Kernel command line: %s\n", boot_command_line);
+#endif
 	/* parameters may set static keys */
 	jump_label_init();
 	parse_early_param();

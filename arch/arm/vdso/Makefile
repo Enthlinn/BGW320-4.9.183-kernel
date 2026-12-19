@@ -34,6 +34,10 @@ GCOV_PROFILE := n
 # Prevents link failures: __sanitizer_cov_trace_pc() is not linked in.
 KCOV_INSTRUMENT := n
 
+ifeq ($(CONFIG_BCM_KF_ARM_KASAN),y)
+KASAN_SANITIZE := n
+
+endif
 # Force dependency
 $(obj)/vdso.o : $(obj)/vdso.so
 

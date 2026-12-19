@@ -640,7 +640,11 @@ static bool spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
 
 	spinand_select_target(spinand, pos->target);
 	spinand_read_page(spinand, &req, false);
+#ifdef CONFIG_BCM_KF_MTD_BCMNAND
+	if (hweight8(marker[0]) < 4)
+#else
 	if (marker[0] != 0xff || marker[1] != 0xff)
+#endif
 		return true;
 
 	return false;
@@ -760,6 +764,9 @@ static const struct nand_ops spinand_ops = {
 };
 
 static const struct spinand_manufacturer *spinand_manufacturers[] = {
+#ifdef CONFIG_BCM_KF_MTD_BCMNAND
+	&broadcom_spinand_manufacturer,
+#endif
 	&macronix_spinand_manufacturer,
 	&micron_spinand_manufacturer,
 	&winbond_spinand_manufacturer,

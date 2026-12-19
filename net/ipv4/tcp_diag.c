@@ -35,7 +35,11 @@ static void tcp_diag_get_info(struct sock *sk, struct inet_diag_msg *r,
 		r->idiag_wqueue = READ_ONCE(tp->write_seq) - tp->snd_una;
 	}
 	if (info)
+#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 		tcp_get_info(sk, info);
+#else
+		tcp_get_info(sk, info, false);
+#endif
 }
 
 #ifdef CONFIG_TCP_MD5SIG

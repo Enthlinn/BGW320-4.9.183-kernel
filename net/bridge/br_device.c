@@ -20,7 +20,24 @@
 #include <linux/netfilter_bridge.h>
 
 #include <linux/uaccess.h>
+#include <linux/nbuff.h>
 #include "br_private.h"
+
+fwdcb_t br_fwdcb = NULL;
+
+int
+br_fwdcb_register(fwdcb_t fwdcb)
+{
+	if (fwdcb) {
+		br_fwdcb = fwdcb;
+		return 0;
+	}
+	br_fwdcb  = NULL;
+	return 0;
+}
+EXPORT_SYMBOL(br_fwdcb_register);
+
+#define DEV_ISWAN(dev) (dev ? (is_netdev_wan((struct net_device *)dev)) : 0)
 
 #define COMMON_FEATURES (NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA | \
 			 NETIF_F_GSO_MASK | NETIF_F_HW_CSUM)
@@ -41,6 +58,47 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	const unsigned char *dest;
 	struct ethhdr *eth;
 	u16 vid = 0;
+
+	if (BROADSTREAM_IQOS_ENABLE())
+	{
+		if (IS_SKBUFF_PTR(skb) && PKTDEVQXMIT(skb)) {
+			dest = skb->data;
+			struct net_device *txdev = NULL;
+			rcu_read_lock();
+			dst = br_fdb_find_rcu(br, dest, 0);
+			if (dst && dst->dst) {
+			    txdev = dst->dst->dev;
+				rcu_read_unlock();
+				PKTCLRDEVQXMIT(skb);
+				return txdev->netdev_ops->ndo_start_xmit(skb, txdev);
+			}
+			rcu_read_unlock();
+			return NETDEV_TX_OK;
+		}
+		else {
+			if (IS_FKBUFF_PTR(skb)){
+				skb = bcm_iqoshdl_wrapper(dev, skb);
+				if (skb == FKB_FRM_GSO) {
+					goto lock_return;
+				}
+
+				if (skb == NULL) {
+					return NETDEV_TX_OK;
+				}
+				skb_reset_network_header(skb);
+				BR_INPUT_SKB_CB(skb)->brdev = dev;
+				PKTSETDEVQXMIT(skb);
+				/* For broadstream iqos cb function */
+				if (br_fwdcb && (br_fwdcb(skb, dev) == PKT_DROP)) {
+					nbuff_free(SKBUFF_2_PNBUFF(skb));
+					goto lock_return;
+				}
+				dev_queue_xmit(skb);
+lock_return:
+				return NETDEV_TX_OK;
+			}
+		}
+	}
 
 	rcu_read_lock();
 	nf_ops = rcu_dereference(nf_br_ops);
@@ -102,6 +160,13 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 		else
 			br_flood(br, skb, BR_PKT_MULTICAST, false, true);
 	} else if ((dst = br_fdb_find_rcu(br, dest, vid)) != NULL) {
+		if (BROADSTREAM_IQOS_ENABLE()) {
+			if (blog_ptr(skb) && DEV_ISWAN(((struct net_device *)(blog_ptr(skb)->rx_dev_p)))) {
+				skb_push(skb, ETH_HLEN);
+				blog_emit(skb, dev, TYPE_ETH, 0, BLOG_ENETPHY); /* CONFIG_BLOG */
+				skb_pull(skb, ETH_HLEN);
+			}
+		}
 		br_forward(dst->dst, skb, false, true);
 	} else {
 		br_flood(br, skb, BR_PKT_UNICAST, false, true);

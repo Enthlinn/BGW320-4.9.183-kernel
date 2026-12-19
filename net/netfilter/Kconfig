@@ -559,6 +559,39 @@ config NFT_NAT
 	  This option adds the "nat" expression that you can use to perform
 	  typical Network Address Translation (NAT) packet transformations.
 
+config NFT_CHAIN_NAT_INET
+	depends on NF_TABLES_INET && NF_NAT_IPV4 && NF_NAT_IPV6
+	tristate "Netfilter nf_tables inet nat chain support"
+	help
+	  This option enables the "nat" chain type for the inet family in
+	  nf_tables. It dispatches to the IPv4 or IPv6 NAT core depending on
+	  the packet family.
+
+config NFT_MASQ_INET
+	depends on NF_TABLES_INET && NFT_MASQ_IPV4 && NFT_MASQ_IPV6
+	tristate "Netfilter nf_tables inet masquerade support"
+	help
+	  This option adds the "masq" expression for the inet family.
+
+config NFT_REDIR_INET
+	depends on NF_TABLES_INET && NFT_REDIR_IPV4 && NFT_REDIR_IPV6
+	tristate "Netfilter nf_tables inet redirect support"
+	help
+	  This option adds the "redir" expression for the inet family.
+
+config NFT_NAT_INET
+	depends on NF_TABLES_INET && NF_CONNTRACK && NF_NAT
+	tristate "Netfilter nf_tables inet nat expression support"
+	help
+	  This option adds the "nat" expression for the inet family.
+
+config NFT_CHAIN_ROUTE_INET
+	depends on NF_TABLES_INET
+	tristate "Netfilter nf_tables inet route chain support"
+	help
+	  This option enables the "route" chain type for the inet family in
+	  nf_tables.
+
 config NFT_TUNNEL
 	tristate "Netfilter nf_tables tunnel module"
 	help
@@ -917,6 +950,18 @@ config NETFILTER_XT_TARGET_LOG
 	help
 	  This option adds a `LOG' target, which allows you to create rules in
 	  any iptables table which records the packet header to the syslog.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NETFILTER_XT_TARGET_IMQ
+	tristate '"IMQ" target support'
+	depends on NETFILTER_XTABLES
+	depends on IP_NF_MANGLE || IP6_NF_MANGLE
+	select IMQ
+	default m if NETFILTER_ADVANCED=n
+	help
+	  This option adds a `IMQ' target which is used to specify if and
+	  to which imq device packets should get enqueued/dequeued.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
@@ -1595,6 +1640,43 @@ config NETFILTER_XT_MATCH_U32
 
 	  Details and examples are in the kernel module source.
 
+config NETFILTER_XT_MATCH_WEBSTR
+	tristate  '"webstr" match support'
+	depends on NETFILTER_XTABLES
+	help
+	  This option adds a `webstr' match, which allows you to look for
+	  pattern matchings in http stream.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NETFILTER_XT_MATCH_CONDITION
+	tristate  '"condition" match support'
+	depends on NETFILTER_XTABLES
+	help
+	  This option allows you to match firewall rules against condition
+	  variables stored in the /proc/net/nf_condition directory.
+
+	  N.B.: older versions used /proc/net/ipt_condition. You can
+	  reenable it with "compat_dir_name".
+
+	  If you want to compile it as a module, say M here and read
+	  Documentation/modules.txt.  If unsure, say `N'.
+
+config NETFILTER_XT_MATCH_GEOIP
+	tristate  '"geoip" match support'
+	depends on NETFILTER_XTABLES
+	help
+	  This option allows you to match a packet by its source or
+	  destination country.  Basically, you need a country's
+	  database containing all subnets and associated countries.
+
+	  For the complete procedure and understanding, read :
+	  http://people.netfilter.org/acidfu/geoip/howto/geoip-HOWTO.html
+
+	  If you want to compile it as a module, say M here and read
+	  <file:Documentation/modules.txt>.  The module will be
+	  called `ipt_geoip'.  If unsure, say `N'.
+
 endif # NETFILTER_XTABLES
 
 endmenu
@@ -1602,3 +1684,7 @@ endmenu
 source "net/netfilter/ipset/Kconfig"
 
 source "net/netfilter/ipvs/Kconfig"
+
+source "net/netfilter/fltr/Kconfig"
+
+source "net/netfilter/deDupTx/Kconfig"

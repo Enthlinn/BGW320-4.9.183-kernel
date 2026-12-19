@@ -301,6 +301,19 @@ FUA_show(struct device *dev, struct device_attribute *attr, char *buf)
 }
 static DEVICE_ATTR_RO(FUA);
 
+
+#if defined(CONFIG_BCM_KF_SCSI_WRITE_PROTECT) && defined(CONFIG_BCM_SCSI_WRITE_PROTECT)
+static ssize_t
+write_protect_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct scsi_disk *sdkp = to_scsi_disk(dev);
+
+	return sprintf(buf, "%u\n", sdkp->write_prot);
+}
+static DEVICE_ATTR_RO(write_protect);
+#endif
+
+
 static ssize_t
 protection_type_show(struct device *dev, struct device_attribute *attr,
 		     char *buf)
@@ -531,6 +544,9 @@ static DEVICE_ATTR_RW(max_write_same_blocks);
 static struct attribute *sd_disk_attrs[] = {
 	&dev_attr_cache_type.attr,
 	&dev_attr_FUA.attr,
+#if defined(CONFIG_BCM_KF_SCSI_WRITE_PROTECT) && defined(CONFIG_BCM_SCSI_WRITE_PROTECT)
+	&dev_attr_write_protect.attr,
+#endif
 	&dev_attr_allow_restart.attr,
 	&dev_attr_manage_start_stop.attr,
 	&dev_attr_protection_type.attr,

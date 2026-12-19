@@ -98,6 +98,8 @@
 #include <net/ip_fib.h>
 #include <net/l3mdev.h>
 
+#if !(defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP))
+
 /*
  *	Build xmit assembly blocks
  */
@@ -114,6 +116,8 @@ struct icmp_bxm {
 	int head_len;
 	struct ip_options_data replyopts;
 };
+
+#endif
 
 /* An array of errno for error messages from dest unreach. */
 /* RFC 1122: 3.2.2.1 States that NET_UNREACH, HOST_UNREACH and SR_FAILED MUST be considered 'transient errs'. */
@@ -186,6 +190,8 @@ const struct icmp_err icmp_err_convert[] = {
 };
 EXPORT_SYMBOL(icmp_err_convert);
 
+#if !(defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP))
+
 /*
  *	ICMP control array. This specifies what to do with each ICMP.
  */
@@ -196,6 +202,8 @@ struct icmp_control {
 };
 
 static const struct icmp_control icmp_pointers[NR_ICMP_TYPES+1];
+
+#endif
 
 /*
  *	The ICMP socket(s). This is the most convenient way to flow control
@@ -368,7 +376,11 @@ static int icmp_glue_bits(void *from, char *to, int offset, int len, int odd,
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+void icmp_push_reply(struct icmp_bxm *icmp_param,
+#else
 static void icmp_push_reply(struct icmp_bxm *icmp_param,
+#endif
 			    struct flowi4 *fl4,
 			    struct ipcm_cookie *ipc, struct rtable **rt)
 {
@@ -465,7 +477,11 @@ out_bh_enable:
 	local_bh_enable();
 }
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+struct rtable *icmp_route_lookup(struct net *net,
+#else
 static struct rtable *icmp_route_lookup(struct net *net,
+#endif
 					struct flowi4 *fl4,
 					struct sk_buff *skb_in,
 					const struct iphdr *iph,
@@ -487,7 +503,11 @@ static struct rtable *icmp_route_lookup(struct net *net,
 	fl4->flowi4_proto = IPPROTO_ICMP;
 	fl4->fl4_icmp_type = type;
 	fl4->fl4_icmp_code = code;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	fl4->flowi4_oif = l3mdev_master_ifindex(skb_dst(skb_in) ? skb_dst(skb_in)->dev : NULL);
+#else
 	fl4->flowi4_oif = l3mdev_master_ifindex(skb_dst(skb_in)->dev);
+#endif
 
 	security_skb_classify_flow(skb_in, flowi4_to_flowi(fl4));
 	rt = ip_route_output_key_hash(net, fl4, skb_in);
@@ -511,7 +531,11 @@ static struct rtable *icmp_route_lookup(struct net *net,
 	if (err)
 		goto relookup_failed;
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (inet_addr_type_dev_table(net, skb_dst(skb_in) ? skb_dst(skb_in)->dev : NULL,
+#else
 	if (inet_addr_type_dev_table(net, skb_dst(skb_in)->dev,
+#endif
 				     fl4_dec.saddr) == RTN_LOCAL) {
 		rt2 = __ip_route_output_key(net, &fl4_dec);
 		if (IS_ERR(rt2))
@@ -1151,7 +1175,11 @@ void icmp_err(struct sk_buff *skb, u32 info)
 /*
  *	This table is the definition of how we handle ICMP.
  */
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+const struct icmp_control icmp_pointers[NR_ICMP_TYPES + 1] = {
+#else
 static const struct icmp_control icmp_pointers[NR_ICMP_TYPES + 1] = {
+#endif
 	[ICMP_ECHOREPLY] = {
 		.handler = ping_rcv,
 	},

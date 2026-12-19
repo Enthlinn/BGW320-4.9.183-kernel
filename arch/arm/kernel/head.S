@@ -52,7 +52,12 @@
 	.equ	swapper_pg_dir, KERNEL_RAM_VADDR - PG_DIR_SIZE
 
 	.macro	pgtbl, rd, phys
+#if defined(CONFIG_BCM_KF_OPTEE)
+	ldr r0,=#TEXT_OFFSET
+	add	\rd, \phys, r0
+#else
 	add	\rd, \phys, #TEXT_OFFSET
+#endif
 	sub	\rd, \rd, #PG_DIR_SIZE
 	.endm
 

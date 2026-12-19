@@ -343,6 +343,11 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	ct_show_zone(s, ct, NF_CT_DEFAULT_ZONE_DIR);
 	ct_show_delta_time(s, ct);
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	if(ct_show_bcm_ext(s, ct))
+		goto release;
+#endif
+
 	seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use));
 
 	if (seq_has_overflowed(s))

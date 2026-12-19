@@ -12,7 +12,12 @@ KASAN uses compile-time instrumentation for checking every memory access,
 therefore you will need a GCC version 4.9.2 or later. GCC 5.0 or later is
 required for detection of out-of-bounds accesses to stack or global variables.
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+Currently generic KASAN is supported for the x86_64, arm, arm64, xtensa and
+s390 architectures, and tag-based KASAN is supported only for arm64.
+#else
 Currently KASAN is supported only for the x86_64 and arm64 architectures.
+#endif
 
 Usage
 -----

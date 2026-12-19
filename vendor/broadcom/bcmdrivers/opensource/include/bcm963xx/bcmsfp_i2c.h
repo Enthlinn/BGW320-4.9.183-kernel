@@ -193,6 +193,10 @@ int bcm_i2c_sfp_get_intf(int bus, unsigned short* intf_type, int* intf_idx);
 
 int bcm_i2c_sfp_register_notifier(struct notifier_block* nb);
 int bcm_i2c_sfp_unregister_notifier(struct notifier_block* nb);
+/* k419-hybrid: aliases expected by vendor opticaldet.ko */
+int bcm_sfp_register_notifier(struct notifier_block* nb);
+int bcm_sfp_unregister_notifier(struct notifier_block* nb);
+void bcm_sfp_notifier_call(int status, int bus);
 
 /* PON Optics Type Settings */
 int bcm_i2c_pon_optics_type_get(unsigned short *pusValue);
@@ -215,4 +219,3 @@ int bcm_i2c_optics_tx_control(int enable);
 int bcm_i2c_pon_has_rogue_get(void);
 
 #endif
-

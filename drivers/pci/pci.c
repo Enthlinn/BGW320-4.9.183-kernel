@@ -6063,6 +6063,15 @@ static int pci_get_new_domain_nr(void)
 	return atomic_inc_return(&__domain_nr);
 }
 
+#ifdef CONFIG_BCM_KF_PCI_RESET_DOMAIN_NR
+void pci_reset_domain_nr(void)
+{
+	atomic_set(&__domain_nr, -1);
+	return;
+}
+EXPORT_SYMBOL(pci_reset_domain_nr);
+#endif /* CONFIG_BCM_KF_PCI_RESET_DOMAIN_NR */
+
 static int of_pci_bus_find_domain_nr(struct device *parent)
 {
 	static int use_dt_domains = -1;

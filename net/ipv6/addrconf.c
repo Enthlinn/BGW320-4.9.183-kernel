@@ -142,7 +142,9 @@ static inline void addrconf_sysctl_unregister(struct inet6_dev *idev)
 static void ipv6_regen_rndid(struct inet6_dev *idev);
 static void ipv6_try_regen_rndid(struct inet6_dev *idev, struct in6_addr *tmpaddr);
 
+#if !defined(CONFIG_BCM_KF_IPV6)
 static int ipv6_generate_eui64(u8 *eui, struct net_device *dev);
+#endif
 static int ipv6_count_addresses(const struct inet6_dev *idev);
 static int ipv6_generate_stable_address(struct in6_addr *addr,
 					u8 dad_count,
@@ -223,7 +225,11 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
+#if defined(CONFIG_BCM_KF_IPV6)
+	.accept_dad		= 2,
+#else
 	.accept_dad		= 0,
+#endif
 	.suppress_frag_ndisc	= 1,
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
@@ -277,7 +283,11 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.proxy_ndp		= 0,
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
+#if defined(CONFIG_BCM_KF_IPV6)
+	.accept_dad		= 2,
+#else
 	.accept_dad		= 1,
+#endif
 	.suppress_frag_ndisc	= 1,
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
@@ -385,6 +395,18 @@ static struct inet6_dev *ipv6_add_dev(struct net_device *dev)
 
 	if (ndev->cnf.stable_secret.initialized)
 		ndev->cnf.addr_gen_mode = IN6_ADDR_GEN_MODE_STABLE_PRIVACY;
+
+#if defined(CONFIG_BCM_KF_IPV6)
+	/* 
+	* At bootup time, there is no interfaces attached to brX. Therefore, DAD of
+	* brX cannot take any effect and we cannot pass IPv6 ReadyLogo. We here
+	* increase DAD period of brX to 4 sec which should be long enough for our
+	* system to attach all interfaces to brX. Thus, DAD of brX can send/receive
+	* packets through attached interfaces.
+	*/
+	if (dev->priv_flags & IFF_EBRIDGE)
+		ndev->cnf.dad_transmits = 4;
+#endif
 
 	ndev->cnf.mtu6 = dev->mtu;
 	ndev->nd_parms = neigh_parms_alloc(dev, &nd_tbl);
@@ -917,6 +939,9 @@ void inet6_ifa_finish_destroy(struct inet6_ifaddr *ifp)
 
 	kfree_rcu(ifp, rcu);
 }
+#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
+EXPORT_SYMBOL(inet6_ifa_finish_destroy);
+#endif
 
 static void
 ipv6_link_dev_addr(struct inet6_dev *idev, struct inet6_ifaddr *ifp)
@@ -1198,7 +1223,11 @@ cleanup_prefix_route(struct inet6_ifaddr *ifp, unsigned long expires,
 
 /* This function wants to get referenced ifp and releases it before return */
 
+#if defined(CONFIG_BCM_KF_IPV6)
+void ipv6_del_addr(struct inet6_ifaddr *ifp)
+#else
 static void ipv6_del_addr(struct inet6_ifaddr *ifp)
+#endif
 {
 	int state;
 	enum cleanup_prefix_rt_t action = CLEANUP_PREFIX_RT_NOP;
@@ -2231,7 +2260,11 @@ static int addrconf_ifid_ip6tnl(u8 *eui, struct net_device *dev)
 	return 0;
 }
 
+#if defined(CONFIG_BCM_KF_IPV6)
+int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
+#else
 static int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
+#endif
 {
 	switch (dev->type) {
 	case ARPHRD_ETHER:
@@ -3603,6 +3636,12 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 			}
 		}
 		break;
+
+#if defined(CONFIG_BCM_KF_IPV6)
+	case NETDEV_CHANGEADDR:
+		addrconf_update_lladdr(dev);
+		break;
+#endif
 
 	case NETDEV_PRE_TYPE_CHANGE:
 	case NETDEV_POST_TYPE_CHANGE:

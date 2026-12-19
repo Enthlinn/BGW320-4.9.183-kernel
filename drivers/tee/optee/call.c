@@ -22,6 +22,9 @@
 #include <linux/uaccess.h>
 #include "optee_private.h"
 #include "optee_smc.h"
+#if defined(CONFIG_BCM_KF_OPTEE)
+#include <linux/sched.h>
+#endif
 
 struct optee_call_waiter {
 	struct list_head list_node;
@@ -223,6 +226,9 @@ int optee_open_session(struct tee_context *ctx,
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess = NULL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* +2 for the meta parameters added below */
 	shm = get_msg_arg(ctx, arg->num_params + 2, &msg_arg, &msg_parg);
@@ -231,6 +237,9 @@ int optee_open_session(struct tee_context *ctx,
 
 	msg_arg->cmd = OPTEE_MSG_CMD_OPEN_SESSION;
 	msg_arg->cancel_id = arg->cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = process_id;
+#endif
 
 	/*
 	 * Initialize and add the meta parameters needed when opening a
@@ -262,6 +271,9 @@ int optee_open_session(struct tee_context *ctx,
 	if (msg_arg->ret == TEEC_SUCCESS) {
 		/* A new session has been created, add it to the list. */
 		sess->session_id = msg_arg->session;
+#if defined(CONFIG_BCM_KF_OPTEE)
+		sess->session_pid = process_id;
+#endif
 		mutex_lock(&ctxdata->mutex);
 		list_add(&sess->list_node, &ctxdata->sess_list);
 		mutex_unlock(&ctxdata->mutex);
@@ -292,6 +304,9 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid and remove it from the list */
 	mutex_lock(&ctxdata->mutex);
@@ -301,6 +316,10 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 	kfree(sess);
 
 	shm = get_msg_arg(ctx, 0, &msg_arg, &msg_parg);
@@ -309,6 +328,9 @@ int optee_close_session(struct tee_context *ctx, u32 session)
 
 	msg_arg->cmd = OPTEE_MSG_CMD_CLOSE_SESSION;
 	msg_arg->session = session;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 	optee_do_call_with_arg(ctx, msg_parg);
 
 	tee_shm_free(shm);
@@ -324,6 +346,9 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
 	int rc;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid */
 	mutex_lock(&ctxdata->mutex);
@@ -331,6 +356,10 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 
 	shm = get_msg_arg(ctx, arg->num_params, &msg_arg, &msg_parg);
 	if (IS_ERR(shm))
@@ -339,6 +368,9 @@ int optee_invoke_func(struct tee_context *ctx, struct tee_ioctl_invoke_arg *arg,
 	msg_arg->func = arg->func;
 	msg_arg->session = arg->session;
 	msg_arg->cancel_id = arg->cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 
 	rc = optee_to_msg_param(msg_arg->params, arg->num_params, param);
 	if (rc)
@@ -368,6 +400,9 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	struct optee_msg_arg *msg_arg;
 	phys_addr_t msg_parg;
 	struct optee_session *sess;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 process_id = task_pid_vnr(current);
+#endif
 
 	/* Check that the session is valid */
 	mutex_lock(&ctxdata->mutex);
@@ -375,6 +410,10 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	mutex_unlock(&ctxdata->mutex);
 	if (!sess)
 		return -EINVAL;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	if(process_id != sess->session_pid)
+		return -EINVAL;
+#endif
 
 	shm = get_msg_arg(ctx, 0, &msg_arg, &msg_parg);
 	if (IS_ERR(shm))
@@ -383,6 +422,9 @@ int optee_cancel_req(struct tee_context *ctx, u32 cancel_id, u32 session)
 	msg_arg->cmd = OPTEE_MSG_CMD_CANCEL;
 	msg_arg->session = session;
 	msg_arg->cancel_id = cancel_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	msg_arg->pid = sess->session_pid;
+#endif
 	optee_do_call_with_arg(ctx, msg_parg);
 
 	tee_shm_free(shm);

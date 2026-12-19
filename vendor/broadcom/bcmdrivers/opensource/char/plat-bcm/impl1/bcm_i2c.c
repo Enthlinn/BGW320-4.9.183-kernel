@@ -752,6 +752,22 @@ int bcm_i2c_sfp_unregister_notifier(struct notifier_block* nb)
 }
 EXPORT_SYMBOL(bcm_i2c_sfp_unregister_notifier);
 
+/*
+ * k419-hybrid: compatibility aliases for prebuilt vendor 4.19.183
+ * opticaldet.ko, whose UND symbols use the older bcm_sfp_* names.
+ */
+int bcm_sfp_register_notifier(struct notifier_block* nb)
+{
+    return bcm_i2c_sfp_register_notifier(nb);
+}
+EXPORT_SYMBOL(bcm_sfp_register_notifier);
+
+int bcm_sfp_unregister_notifier(struct notifier_block* nb)
+{
+    return bcm_i2c_sfp_unregister_notifier(nb);
+}
+EXPORT_SYMBOL(bcm_sfp_unregister_notifier);
+
 int bcm_i2c_sfp_get_status(int bus)
 {
     int status;
@@ -957,4 +973,3 @@ int bcm_i2c_pon_has_rogue_get(void)
     return !BpGetRogueOnuEn(&board_param_pin);
 }
 EXPORT_SYMBOL(bcm_i2c_pon_has_rogue_get);
-

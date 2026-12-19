@@ -1216,7 +1216,11 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		/* allow mac80211 to determine the timeout */
 		wdev->ps_timeout = -1;
 
+#ifdef CONFIG_BCM_KF_WL_HOSTAPD
+		if ((false ||
+#else /* CONFIG_BCM_KF_WL_HOSTAPD */ 
 		if ((wdev->iftype == NL80211_IFTYPE_STATION ||
+#endif /* CONFIG_BCM_KF_WL_HOSTAPD */
 		     wdev->iftype == NL80211_IFTYPE_P2P_CLIENT ||
 		     wdev->iftype == NL80211_IFTYPE_ADHOC) && !wdev->use_4addr)
 			dev->priv_flags |= IFF_DONT_BRIDGE;

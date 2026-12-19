@@ -949,7 +949,14 @@ ok:
 			m |= 1 << prio;
 			skb = htb_dequeue_tree(q, prio, level);
 			if (likely(skb != NULL))
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+			{
+				if (!BROADSTREAM_IQOS_ENABLE()) blog_skip(skb, blog_skip_reason_sch_htb);
 				goto ok;
+			}
+#else
+				goto ok;
+#endif
 		}
 	}
 	qdisc_qstats_overlimit(sch);

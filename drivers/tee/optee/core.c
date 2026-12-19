@@ -549,7 +549,11 @@ static optee_invoke_fn *get_invoke_func(struct device_node *np)
 	return ERR_PTR(-EINVAL);
 }
 
+#if defined(CONFIG_BCM_KF_OPTEE)
+struct optee *optee_probe(struct device_node *np)
+#else
 static struct optee *optee_probe(struct device_node *np)
+#endif
 {
 	optee_invoke_fn *invoke_fn;
 	struct tee_shm_pool *pool;

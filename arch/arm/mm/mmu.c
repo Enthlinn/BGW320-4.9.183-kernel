@@ -1270,8 +1270,19 @@ static inline void prepare_page_table(void)
 	/*
 	 * Clear out all the mappings below the kernel image.
 	 */
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+	for (addr = 0; addr < TASK_SIZE; addr += PMD_SIZE)
+#else
 	for (addr = 0; addr < MODULES_VADDR; addr += PMD_SIZE)
+#endif
 		pmd_clear(pmd_off_k(addr));
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+
+#ifdef CONFIG_KASAN
+	/*TASK_SIZE ~ MODULES_VADDR is the KASAN's shadow area -- skip over it*/
+	addr = MODULES_VADDR;
+#endif
+#endif
 
 #ifdef CONFIG_XIP_KERNEL
 	/* The XIP kernel is mapped in the module area -- skip over it */

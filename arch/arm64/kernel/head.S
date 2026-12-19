@@ -51,7 +51,13 @@
 #elif (PAGE_OFFSET & 0x1fffff) != 0
 #error PAGE_OFFSET must be at least 2MB aligned
 #elif TEXT_OFFSET > 0x1fffff
+#if defined(CONFIG_BCM_KF_OPTEE)
+/* Kernel can move beyond 2MB
+   as long as it is 2MB aligned
+*/
+#else
 #error TEXT_OFFSET must be less than 2MB
+#endif
 #endif
 
 /*

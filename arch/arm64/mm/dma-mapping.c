@@ -901,3 +901,6 @@ void arch_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
 	}
 #endif
 }
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY) 
+EXPORT_SYMBOL(arch_setup_dma_ops);
+#endif

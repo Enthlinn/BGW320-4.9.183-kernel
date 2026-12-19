@@ -682,6 +682,7 @@ const struct arm64_cpu_capabilities arm64_errata[] = {
 		ERRATA_MIDR_REV_RANGE(MIDR_CORTEX_A53, 0, 0, 2),
 		.cpu_enable = cpu_enable_cache_maint_trap,
 	},
+
 #endif
 #ifdef CONFIG_ARM64_ERRATUM_819472
 	{
@@ -720,13 +721,15 @@ const struct arm64_cpu_capabilities arm64_errata[] = {
 		ERRATA_MIDR_REV_RANGE(MIDR_CORTEX_A53, 0, 0, 4),
 		MIDR_FIXED(0x4, BIT(8)),
 	},
+#if defined CONFIG_BCM_KF_ARM64_BCM963XX
 	{
-		/* Cortex-B53 is based on r0p4 and needs this errata too */
+	/* Cortex-B53 based on r0p4.Need this errata */
 		.desc = "ARM erratum 843419",
 		.capability = ARM64_WORKAROUND_843419,
 		ERRATA_MIDR_REV_RANGE(MIDR_CORTEX_B53, 0, 0, 4),
 		MIDR_FIXED(0x4, BIT(8)),
 	},
+#endif
 #endif
 #ifdef CONFIG_ARM64_ERRATUM_845719
 	{
@@ -735,12 +738,14 @@ const struct arm64_cpu_capabilities arm64_errata[] = {
 		.capability = ARM64_WORKAROUND_845719,
 		ERRATA_MIDR_REV_RANGE(MIDR_CORTEX_A53, 0, 0, 4),
 	},
+#if defined CONFIG_BCM_KF_ARM64_BCM963XX
 	{
-		/* Cortex-B53 is based on r0p4 and needs this errata too */
+	/* Cortex-B53 based on r0p4.Need this errata */
 		.desc = "ARM erratum 845719",
 		.capability = ARM64_WORKAROUND_845719,
 		ERRATA_MIDR_REV_RANGE(MIDR_CORTEX_B53, 0, 0, 4),
 	},
+#endif
 #endif
 #ifdef CONFIG_CAVIUM_ERRATUM_23154
 	{

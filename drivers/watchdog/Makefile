@@ -26,7 +26,6 @@ obj-$(CONFIG_PCWATCHDOG) += pcwd.o
 obj-$(CONFIG_MIXCOMWD) += mixcomwd.o
 obj-$(CONFIG_WDT) += wdt.o
 
-obj-$(CONFIG_BCM96XXX_WDT)		+= bcm96xxx_wdt.o
 # PCI-based Watchdog Cards
 obj-$(CONFIG_PCIPCWATCHDOG) += pcwd_pci.o
 obj-$(CONFIG_WDTPCI) += wdt_pci.o
@@ -218,3 +217,6 @@ obj-$(CONFIG_SOFT_WATCHDOG) += softdog.o
 obj-$(CONFIG_MENF21BMC_WATCHDOG) += menf21bmc_wdt.o
 obj-$(CONFIG_MENZ069_WATCHDOG) += menz69_wdt.o
 obj-$(CONFIG_RAVE_SP_WATCHDOG) += rave-sp-wdt.o
+ifdef BCM_KF # defined(CONFIG_BCM_KF_WDT)
+obj-$(CONFIG_BCM96XXX_WDT) += bcm96xxx_wdt.o
+endif # BCM_KF # defined(CONFIG_BCM_KF_WDT)

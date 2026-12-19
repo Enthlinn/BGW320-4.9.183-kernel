@@ -874,7 +874,9 @@ static int crng_fast_load(const char *cp, size_t len)
 		invalidate_batched_entropy();
 		crng_init = 1;
 		wake_up_interruptible(&crng_init_wait);
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
 		pr_notice("random: fast init done\n");
+#endif
 	}
 	return 1;
 }
@@ -959,7 +961,9 @@ static void crng_reseed(struct crng_state *crng, struct entropy_store *r)
 		crng_init = 2;
 		process_random_ready_list();
 		wake_up_interruptible(&crng_init_wait);
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
 		pr_notice("random: crng init done\n");
+#endif
 		if (unseeded_warning.missed) {
 			pr_notice("random: %d get_random_xx warning(s) missed "
 				  "due to ratelimiting\n",
@@ -1951,10 +1955,12 @@ urandom_read(struct file *file, char __user *buf, size_t nbytes, loff_t *ppos)
 
 	if (!crng_ready() && maxwarn > 0) {
 		maxwarn--;
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
 		if (__ratelimit(&urandom_warning))
 			printk(KERN_NOTICE "random: %s: uninitialized "
 			       "urandom read (%zd bytes read)\n",
 			       current->comm, nbytes);
+#endif
 		spin_lock_irqsave(&primary_crng.lock, flags);
 		crng_init_cnt = 0;
 		spin_unlock_irqrestore(&primary_crng.lock, flags);

@@ -440,6 +440,15 @@ KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   -Werror-implicit-function-declaration \
 		   -Werror=return-type -Wno-format-security \
 		   -std=gnu89
+
+ifneq ($(strip $(BUILD_NAME)),)
+MODEL = $(subst -,,$(BUILD_NAME))
+KBUILD_CFLAGS += -D$(MODEL)
+endif
+
+ifeq ($(BCM_MFG),y)
+KBUILD_CFLAGS	+= -DWLTEST
+endif
 KBUILD_CPPFLAGS := -D__KERNEL__
 KBUILD_AFLAGS_KERNEL :=
 KBUILD_CFLAGS_KERNEL :=
@@ -987,9 +996,6 @@ PHONY += prepare0
 ifeq ($(KBUILD_EXTMOD),)
 core-y		+= kernel/ certs/ mm/ fs/ ipc/ security/ crypto/ block/
 
-# k419-hybrid: self-contained BCM platform/driver integration.
-include $(srctree)/vendor/broadcom/bcmkernel/Makefile.k419
-
 vmlinux-dirs	:= $(patsubst %/,%,$(filter %/, $(init-y) $(init-m) \
 		     $(core-y) $(core-m) $(drivers-y) $(drivers-m) \
 		     $(net-y) $(net-m) $(libs-y) $(libs-m) $(virt-y)))
@@ -1009,6 +1015,9 @@ virt-y		:= $(patsubst %/, %/built-in.a, $(virt-y))
 export KBUILD_VMLINUX_INIT := $(head-y) $(init-y)
 export KBUILD_VMLINUX_MAIN := $(core-y) $(libs-y2) $(drivers-y) $(net-y) $(virt-y)
 export KBUILD_VMLINUX_LIBS := $(libs-y1)
+# k419-hybrid RDPA stage: BCM kernel glue + bcmdrivers integration.
+# Included AFTER KBUILD_VMLINUX_MAIN so that BCM is appended last (vendor ordering).
+include $(srctree)/vendor/broadcom/bcmkernel/Makefile.k419
 export KBUILD_LDS          := arch/$(SRCARCH)/kernel/vmlinux.lds
 export LDFLAGS_vmlinux
 # used by scripts/package/Makefile
@@ -1260,7 +1269,11 @@ endif
 
 PHONY += modules
 modules: $(vmlinux-dirs) $(if $(KBUILD_BUILTIN),vmlinux) modules.builtin
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=%/modules.order) > $(objtree)/modules.order
+else
 	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=$(objtree)/%/modules.order) > $(objtree)/modules.order
+endif
 	@$(kecho) '  Building modules, stage 2.';
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 

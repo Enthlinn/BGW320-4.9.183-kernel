@@ -3,6 +3,7 @@ subdir-ccflags-y				+= -I$(KERNEL_DIR)/net/bridge \
 
 ifneq ($(CONFIG_BCM_BPM),)
 obj-y						+= net/core/gbpm.o
+obj-y						+= net/core/bcm_mtpa_compat.o
 endif
 ifneq ($(CONFIG_BCM_DPI),)
 obj-y						+= net/core/dpi.o

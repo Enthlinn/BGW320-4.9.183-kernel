@@ -46,8 +46,15 @@ extern int memcmp(const void *cs, const void *ct, size_t count);
 #endif
 
 #ifdef CONFIG_KERNEL_XZ
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+#ifndef CONFIG_KASAN
 #define memmove memmove
 #define memcpy memcpy
+#endif
+#else
+#define memmove memmove
+#define memcpy memcpy
+#endif
 #include "../../../../lib/decompress_unxz.c"
 #endif
 

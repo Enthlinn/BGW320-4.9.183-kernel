@@ -220,6 +220,9 @@ struct optee_msg_arg {
 	u32 ret_origin;
 	u32 num_params;
 
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 pid;
+#endif
 	/* num_params tells the actual number of element in params */
 	struct optee_msg_param params[0];
 };

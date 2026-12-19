@@ -62,6 +62,9 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+#include <asm/kasan.h>
+#endif
 
 #include "atags.h"
 
@@ -1128,6 +1131,9 @@ void __init setup_arch(char **cmdline_p)
 	early_ioremap_reset();
 
 	paging_init(mdesc);
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+	kasan_init();
+#endif
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)

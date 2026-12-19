@@ -146,7 +146,11 @@
 #include <linux/sctp.h>
 #include <net/udp_tunnel.h>
 #include <linux/net_namespace.h>
+#include <linux/nbuff.h>
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 #include "net-sysfs.h"
 
 #define MAX_GRO_SKBS 8
@@ -1998,6 +2002,9 @@ void dev_queue_xmit_nit(struct sk_buff *skb, struct net_device *dev)
 	struct sk_buff *skb2 = NULL;
 	struct packet_type *pt_prev = NULL;
 	struct list_head *ptype_list = &ptype_all;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	Blog_t *blog_p = blog_snull(skb);
+#endif
 
 	rcu_read_lock();
 again:
@@ -2027,9 +2034,12 @@ again:
 		 */
 		skb_reset_mac_header(skb2);
 
+		if (skb_network_header(skb2) == skb2->head)
+			skb_reset_network_header(skb2);
+
 		if (skb_network_header(skb2) < skb2->data ||
 		    skb_network_header(skb2) > skb_tail_pointer(skb2)) {
-			net_crit_ratelimited("protocol %04x is buggy, dev %s\n",
+			net_info_ratelimited("protocol %04x is buggy, dev %s\n",
 					     ntohs(skb2->protocol),
 					     dev->name);
 			skb_reset_network_header(skb2);
@@ -2052,6 +2062,9 @@ out_unlock:
 			kfree_skb(skb2);
 	}
 	rcu_read_unlock();
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	skb->blog_p = blog_p;
+#endif
 }
 EXPORT_SYMBOL_GPL(dev_queue_xmit_nit);
 
@@ -3248,7 +3261,11 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	if ((!list_empty(&ptype_all) || !list_empty(&dev->ptype_all)) && !(skb->imq_flags & IMQ_F_ENQUEUE))
+#else
 	if (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all))
+#endif
 		dev_queue_xmit_nit(skb, dev);
 
 	len = skb->len;
@@ -3286,6 +3303,9 @@ out:
 	*ret = rc;
 	return skb;
 }
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+EXPORT_SYMBOL(dev_hard_start_xmit);
+#endif
 
 static struct sk_buff *validate_xmit_vlan(struct sk_buff *skb,
 					  netdev_features_t features)
@@ -4465,6 +4485,9 @@ static int netif_rx_internal(struct sk_buff *skb)
 
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
+#if defined(CONFIG_BCM_KF_SKB_EXT)
+	bcm_skbuff_handle_netif_rx_internal(skb);
+#endif	
 	trace_netif_rx(skb);
 
 #ifdef CONFIG_RPS
@@ -4785,6 +4808,9 @@ static int __netif_receive_skb_core(struct sk_buff **pskb, bool pfmemalloc,
 
 	net_timestamp_check(!netdev_tstamp_prequeue, skb);
 
+#if defined(CONFIG_BCM_KF_SKB_EXT)
+	bcm_skbuff_handle_netif_receive_skb_core(skb);
+#endif	
 	trace_netif_receive_skb(skb);
 
 	orig_dev = skb->dev;
@@ -6472,6 +6498,28 @@ struct net_device *netdev_master_upper_dev_get(struct net_device *dev)
 }
 EXPORT_SYMBOL(netdev_master_upper_dev_get);
 
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+/**
+ * netdev_master_upper_dev_get_nolock - Get master upper device without holding rtnl_lock
+ * @dev: device
+ *
+ * Find a master upper device and return pointer to it or NULL in case
+ * it's not there. It may return old value, when master is being updated
+ */
+struct net_device *bcm_netdev_master_upper_dev_get_nolock(struct net_device *dev)
+{
+	struct netdev_adjacent *upper;
+	if (list_empty(&dev->adj_list.upper))
+		return NULL;
+	upper = list_first_entry(&dev->adj_list.upper,
+				 struct netdev_adjacent, list);
+	if (likely(upper->master))
+		return upper->dev;
+	return NULL;
+}
+EXPORT_SYMBOL(bcm_netdev_master_upper_dev_get_nolock);
+#endif /* CONFIG_BCM_KF_NETDEV_EXT */
+
 /**
  * netdev_has_any_lower_dev - Check if device is linked to some device
  * @dev: device
@@ -7644,7 +7692,11 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 
 	dev->flags = (flags & (IFF_DEBUG | IFF_NOTRAILERS | IFF_NOARP |
 			       IFF_DYNAMIC | IFF_MULTICAST | IFF_PORTSEL |
+#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 			       IFF_AUTOMEDIA)) |
+#else
+			       IFF_AUTOMEDIA | IFF_NOMULTIPATH | IFF_MPBACKUP)) |
+#endif
 		     (dev->flags & (IFF_UP | IFF_VOLATILE | IFF_PROMISC |
 				    IFF_ALLMULTI));
 
@@ -9059,6 +9111,10 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	storage->rx_dropped += (unsigned long)atomic_long_read(&dev->rx_dropped);
 	storage->tx_dropped += (unsigned long)atomic_long_read(&dev->tx_dropped);
 	storage->rx_nohandler += (unsigned long)atomic_long_read(&dev->rx_nohandler);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_add_dev_accelerated_stats(dev, storage);
+#endif
 	return storage;
 }
 EXPORT_SYMBOL(dev_get_stats);

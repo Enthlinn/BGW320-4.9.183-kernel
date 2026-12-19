@@ -1,0 +1,119 @@
+
+# Automatically generated file -- do not modify manually
+
+menu "LIBS"
+source "vendor/broadcom/bcmdrivers/broadcom/char/bcmlibs/Kconfig.autodetect"
+endmenu 
+
+menu "BUZZZ"
+source "vendor/broadcom/bcmdrivers/broadcom/char/buzzz/Kconfig.autodetect"
+endmenu 
+
+menu "CLEDS_PROC_DRIVER"
+source "vendor/broadcom/bcmdrivers/broadcom/char/cleds/Kconfig.autodetect"
+endmenu 
+
+menu "LPORT_SERDES"
+source "vendor/broadcom/bcmdrivers/broadcom/char/lport_serdes/Kconfig.autodetect"
+endmenu 
+
+menu "PON_DRV"
+source "vendor/broadcom/bcmdrivers/broadcom/char/pon_drv/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_USB"
+source "vendor/broadcom/bcmdrivers/opensource/bus/usb/Kconfig.autodetect"
+endmenu 
+
+menu "BOOTSTATE"
+source "vendor/broadcom/bcmdrivers/opensource/char/bcm_bootstate/Kconfig.autodetect"
+endmenu 
+
+menu "SPIDEV_REV2"
+source "vendor/broadcom/bcmdrivers/opensource/char/bcmspidev/Kconfig.autodetect"
+endmenu 
+
+menu "SPIDEV_VOICE"
+source "vendor/broadcom/bcmdrivers/opensource/char/bcmspivoice/Kconfig.autodetect"
+endmenu 
+
+menu "CRYPTODEV"
+source "vendor/broadcom/bcmdrivers/opensource/char/cryptodev/Kconfig.autodetect"
+endmenu 
+
+menu "MCAST"
+source "vendor/broadcom/bcmdrivers/opensource/char/mcast/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_EXTINTR"
+source "vendor/broadcom/bcmdrivers/opensource/misc/bca_extintr/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_GPIO"
+source "vendor/broadcom/bcmdrivers/opensource/misc/bca_gpio/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_LED"
+source "vendor/broadcom/bcmdrivers/opensource/misc/bca_led_ctrl/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_LEGACY_LED_API"
+source "vendor/broadcom/bcmdrivers/opensource/misc/bca_legacy_led/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_PINCTRL"
+source "vendor/broadcom/bcmdrivers/opensource/misc/bca_pinctrl/Kconfig.autodetect"
+endmenu 
+
+menu "BUTTON"
+source "vendor/broadcom/bcmdrivers/opensource/misc/button/Kconfig.autodetect"
+endmenu 
+
+menu "COMMON_CLK"
+source "vendor/broadcom/bcmdrivers/opensource/misc/clk/Kconfig.autodetect"
+endmenu 
+
+menu "CPUFREQ"
+source "vendor/broadcom/bcmdrivers/opensource/misc/cpufreq/Kconfig.autodetect"
+endmenu 
+
+menu "PMC"
+source "vendor/broadcom/bcmdrivers/opensource/misc/pmc/Kconfig.autodetect"
+endmenu 
+
+menu "RESET_BUTTON"
+source "vendor/broadcom/bcmdrivers/opensource/misc/reset_button/Kconfig.autodetect"
+endmenu 
+
+menu "SOTP"
+source "vendor/broadcom/bcmdrivers/opensource/misc/sotp/Kconfig.autodetect"
+endmenu 
+
+menu "SOUND"
+source "vendor/broadcom/bcmdrivers/opensource/misc/sound/asoc/Kconfig.autodetect"
+endmenu 
+
+menu "SOUND"
+source "vendor/broadcom/bcmdrivers/opensource/misc/sound/codecs/Kconfig.autodetect"
+endmenu 
+
+menu "VOICE_PARAMS"
+source "vendor/broadcom/bcmdrivers/opensource/misc/voice/board_params/Kconfig.autodetect"
+endmenu 
+
+menu "VOICE_DECT_RESET"
+source "vendor/broadcom/bcmdrivers/opensource/misc/voice/dect/Kconfig.autodetect"
+endmenu 
+
+menu "VOICE_RELAY"
+source "vendor/broadcom/bcmdrivers/opensource/misc/voice/relay/Kconfig.autodetect"
+endmenu 
+
+menu "BCA_VREG_SYNC"
+source "vendor/broadcom/bcmdrivers/opensource/misc/vregsync/Kconfig.autodetect"
+endmenu 
+
+menu "PON_WAN_TYPE_AUTO_DETECT"
+source "vendor/broadcom/bcmdrivers/opensource/misc/wantypedet/Kconfig.autodetect"
+endmenu 
+

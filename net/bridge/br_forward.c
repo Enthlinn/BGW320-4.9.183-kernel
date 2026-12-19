@@ -20,6 +20,9 @@
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
 
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
@@ -29,8 +32,14 @@ static inline int should_deliver(const struct net_bridge_port *p,
 
 	vg = nbp_vlan_group_rcu(p);
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+		br_allowed_egress(vg, skb) && (p->state == BR_STATE_FORWARDING || bcm_hook_br_should_deliver(skb, p->state)) &&
+		/* The RUNNER cannot flood to a WAN port so we allow flood to it */
+		(nbp_switchdev_allowed_egress(p, skb) || is_netdev_wan(p->dev)) &&
+#else
 		br_allowed_egress(vg, skb) && p->state == BR_STATE_FORWARDING &&
 		nbp_switchdev_allowed_egress(p, skb) &&
+#endif
 		!br_skb_isolated(p, skb);
 }
 
@@ -119,6 +128,9 @@ static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb, bool local_orig)
 {
 	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct sk_buff *orig_skb = skb;
+#endif
 
 	skb = skb_clone(skb, GFP_ATOMIC);
 	if (!skb) {
@@ -126,6 +138,9 @@ static int deliver_clone(const struct net_bridge_port *prev,
 		return -ENOMEM;
 	}
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_clone(orig_skb, blog_ptr(skb));
+#endif
 	__br_forward(prev, skb, local_orig);
 	return 0;
 }
@@ -196,6 +211,15 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	u8 igmp_type = br_multicast_igmp_type(skb);
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	Blog_t * blog_p = blog_ptr(skb);
+
+	if (blog_p && !blog_p->rx.multicast)
+	{
+		blog_skip(skb, blog_skip_reason_br_flood);
+	}
+#endif
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off, nor

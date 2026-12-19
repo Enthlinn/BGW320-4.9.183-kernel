@@ -28,9 +28,36 @@ written consent.
 */
 
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include "bcmsfp.h"
+#include "bcmsfp_i2c.h"
 
 struct device *bcm_i2c_legacy_sfp_get_dev(int bus);
+
+/*
+ * k419-hybrid: SFP hotplug notifier chain for the PON/legacy SFP stack.
+ * Vendor 4.19.183 opticaldet.ko imports the older bcm_sfp_* names; bcmsfp.c
+ * fires INSERTED/REMOVED from its state machine.
+ */
+static BLOCKING_NOTIFIER_HEAD(sfp_notifier);
+
+int bcm_sfp_register_notifier(struct notifier_block *nb)
+{
+    return blocking_notifier_chain_register(&sfp_notifier, nb);
+}
+EXPORT_SYMBOL(bcm_sfp_register_notifier);
+
+int bcm_sfp_unregister_notifier(struct notifier_block *nb)
+{
+    return blocking_notifier_chain_unregister(&sfp_notifier, nb);
+}
+EXPORT_SYMBOL(bcm_sfp_unregister_notifier);
+
+void bcm_sfp_notifier_call(int status, int bus)
+{
+    blocking_notifier_call_chain(&sfp_notifier, status, (void *)(long)bus);
+}
+EXPORT_SYMBOL(bcm_sfp_notifier_call);
 
 int bcm_i2c_legacy_optics_tx_control(int bus, int enable)
 {
@@ -58,4 +85,3 @@ int bcm_i2c_legacy_pon_optics_sd_get(int bus, unsigned char * sig_det)
 EXPORT_SYMBOL(bcm_i2c_legacy_pon_optics_sd_get);
 
 MODULE_LICENSE("GPL");
-

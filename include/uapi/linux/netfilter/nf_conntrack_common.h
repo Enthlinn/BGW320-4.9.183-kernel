@@ -114,6 +114,17 @@ enum ip_conntrack_status {
 	IPS_IQOS_BIT = 16,
 	IPS_IQOS = (1 << IPS_IQOS_BIT),
 #endif
+
+#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
+        /* Trigger */
+        IPS_TRIGGER_BIT = 17,
+        IPS_TRIGGER = (1 << IPS_TRIGGER_BIT),
+#else
+        /* Trigger */
+        IPS_TRIGGER_BIT = 15,
+        IPS_TRIGGER = (1 << IPS_TRIGGER_BIT),
+#endif
+
 	/* Be careful here, modifying these bits can make things messy,
 	 * so don't let users modify them directly.
 	 */
@@ -122,9 +133,9 @@ enum ip_conntrack_status {
 				 IPS_SEQ_ADJUST | IPS_TEMPLATE | IPS_OFFLOAD),
 
 #if defined(CONFIG_BCM_KF_NETFILTER)
-	__IPS_MAX_BIT = 17,
+	__IPS_MAX_BIT = 18,
 #else
-	__IPS_MAX_BIT = 15,
+	__IPS_MAX_BIT = 16,
 #endif
 };
 

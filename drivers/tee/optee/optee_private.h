@@ -102,6 +102,9 @@ struct optee {
 struct optee_session {
 	struct list_head list_node;
 	u32 session_id;
+#if defined(CONFIG_BCM_KF_OPTEE)
+	u32 session_pid;
+#endif
 };
 
 struct optee_context_data {

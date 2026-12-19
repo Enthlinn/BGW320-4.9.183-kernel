@@ -878,7 +878,11 @@ static int watchdog_release(struct inode *inode, struct file *file)
 
 	/* If the watchdog was not stopped, send a keepalive ping */
 	if (err < 0) {
+#if defined(CONFIG_BCM_KF_WDT)		   
+		pr_debug("watchdog%d: watchdog did not stop!\n", wdd->id);
+#else
 		pr_crit("watchdog%d: watchdog did not stop!\n", wdd->id);
+#endif
 		watchdog_ping(wdd);
 	}
 
@@ -1126,6 +1130,17 @@ err_register:
 	kthread_destroy_worker(watchdog_kworker);
 	return err;
 }
+
+#if defined(CONFIG_BCM_KF_WDT)
+int watchdog_dev_force_disable( void )
+{
+	if( old_wd_data )
+	{
+		watchdog_stop(old_wd_data->wdd);
+	}
+	return 0;
+}
+#endif 
 
 /*
  *	watchdog_dev_exit: exit dev part of watchdog core

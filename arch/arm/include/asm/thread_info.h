@@ -16,7 +16,15 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+#ifdef CONFIG_KASAN
+#define THREAD_SIZE_ORDER	2
+#else
 #define THREAD_SIZE_ORDER	1
+#endif
+#else
+#define THREAD_SIZE_ORDER	1
+#endif
 #define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_START_SP		(THREAD_SIZE - 8)
 

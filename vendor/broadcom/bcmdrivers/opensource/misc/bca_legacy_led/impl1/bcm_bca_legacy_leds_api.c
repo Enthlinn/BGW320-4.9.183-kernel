@@ -163,7 +163,7 @@ static int bca_led_ctrl(BOARD_LED_NAME led_name, BOARD_LED_STATE led_state)
             led_fail->brightness_set(led, LED_ON);
             break;
         } /* If fail led does not defined use slow blink */
-        __attribute__((fallthrough));
+        /* fallthrough */
     case kLedStateSlowBlinkContinues:
         delay_ms_off = 500;
         delay_ms_on = 500;

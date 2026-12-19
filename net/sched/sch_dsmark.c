@@ -320,7 +320,9 @@ static struct sk_buff *dsmark_dequeue(struct Qdisc *sch)
 				__func__, ntohs(skb_protocol(skb, true)));
 		break;
 	}
-
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (!BROADSTREAM_IQOS_ENABLE()) blog_skip(skb, blog_skip_reason_sch_dsmark);
+#endif
 	return skb;
 }
 

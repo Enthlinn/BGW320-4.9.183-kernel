@@ -28,6 +28,10 @@
 #include <trace/events/bridge.h>
 #include "br_private.h"
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+#include <linux/bcm_br_fdb.h>
+#endif
+
 static const struct rhashtable_params br_fdb_rht_params = {
 	.head_offset = offsetof(struct net_bridge_fdb_entry, rhnode),
 	.key_offset = offsetof(struct net_bridge_fdb_entry, key),
@@ -35,6 +39,10 @@ static const struct rhashtable_params br_fdb_rht_params = {
 	.automatic_shrinking = true,
 	.locks_mul = 1,
 };
+
+#ifdef CONFIG_BRIDGE_OOP
+extern unsigned int broop;
+#endif
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
@@ -80,8 +88,12 @@ static inline unsigned long hold_time(const struct net_bridge *br)
 static inline int has_expired(const struct net_bridge *br,
 				  const struct net_bridge_fdb_entry *fdb)
 {
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+	return bcm_br_has_fdb_expired(br, fdb);
+#else
 	return !fdb->is_static && !fdb->added_by_external_learn &&
 		time_before_eq(fdb->updated + hold_time(br), jiffies);
+#endif
 }
 
 static void fdb_rcu_free(struct rcu_head *head)
@@ -353,7 +365,13 @@ void br_fdb_cleanup(struct work_struct *work)
 
 		if (f->is_static || f->added_by_external_learn)
 			continue;
+
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+		bcm_br_fdb_cleanup(f, now, delay);
+#endif
+
 		this_timer = f->updated + delay;
+		
 		if (time_after(this_timer, now)) {
 			work_delay = min(work_delay, this_timer - now);
 		} else {
@@ -505,6 +523,9 @@ static struct net_bridge_fdb_entry *fdb_create(struct net_bridge *br,
 		fdb->added_by_external_learn = 0;
 		fdb->offloaded = 0;
 		fdb->updated = fdb->used = jiffies;
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+		bcm_br_fdb_init(fdb);
+#endif
 		if (rhashtable_lookup_insert_fast(&br->fdb_hash_tbl,
 						  &fdb->rhnode,
 						  br_fdb_rht_params)) {
@@ -552,6 +573,7 @@ int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 {
 	int ret;
 
+	vid = BROADSTREAM_IQOS_ENABLE() ? 0 : vid;
 	spin_lock_bh(&br->hash_lock);
 	ret = fdb_insert(br, source, addr, vid);
 	spin_unlock_bh(&br->hash_lock);
@@ -577,12 +599,18 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
 		if (unlikely(fdb->is_local)) {
+#ifdef CONFIG_BRIDGE_OOP
+			broop = 1;
+#endif
 			if (net_ratelimit())
-				br_warn(br, "received packet on %s with own address as source address (addr:%pM, vlan:%u)\n",
+				br_info(br, "received packet on %s with own address as source address (addr:%pM, vlan:%u)\n",
 					source->dev->name, addr, vid);
 		} else {
 			unsigned long now = jiffies;
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+			bcm_br_fdb_update(fdb, source);
+#endif
 			/* fastpath: update of existing entry */
 			if (unlikely(source != fdb->dst)) {
 				fdb->dst = source;
@@ -663,6 +691,9 @@ static int fdb_fill_info(struct sk_buff *skb, const struct net_bridge *br,
 		goto nla_put_failure;
 	ci.ndm_used	 = jiffies_to_clock_t(now - fdb->used);
 	ci.ndm_confirmed = 0;
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+	bcm_br_fdb_fill_info(fdb);
+#endif
 	ci.ndm_updated	 = jiffies_to_clock_t(now - fdb->updated);
 	ci.ndm_refcnt	 = 0;
 	if (nla_put(skb, NDA_CACHEINFO, sizeof(ci), &ci))
@@ -696,6 +727,10 @@ static void fdb_notify(struct net_bridge *br,
 	struct net *net = dev_net(br->dev);
 	struct sk_buff *skb;
 	int err = -ENOBUFS;
+
+#if defined(CONFIG_BCM_KF_BR_HOOKS) 
+	bcm_br_fdb_notify(br, fdb, type, swdev_notify);
+#endif /* CONFIG_BCM_KF_BR_HOOKS */
 
 	if (swdev_notify)
 		br_switchdev_fdb_notify(fdb, type);

@@ -166,6 +166,20 @@ static int ip6_finish_output(struct net *net, struct sock *sk, struct sk_buff *s
 	unsigned int mtu;
 	int ret;
 
+#if defined(CONFIG_BCM_KF_IPV6)
+	struct ipv6hdr *hdr = ipv6_hdr(skb);
+	struct inet6_dev *idev = ip6_dst_idev(skb_dst(skb));
+
+	/* No traffic with ULA address should be forwarded to WAN intf */
+	if ( isULA(&hdr->daddr) || isULA(&hdr->saddr) ) {
+		if (is_netdev_wan(skb->dev)) {
+			IP6_INC_STATS(net, idev, IPSTATS_MIB_OUTDISCARDS);
+			kfree_skb(skb);
+			return 0;
+		}
+	}
+#endif
+
 	ret = BPF_CGROUP_RUN_PROG_INET_EGRESS(sk, skb);
 	if (ret) {
 		kfree_skb(skb);
@@ -197,14 +211,25 @@ int ip6_output(struct net *net, struct sock *sk, struct sk_buff *skb)
 	struct net_device *dev = skb_dst(skb)->dev;
 	struct inet6_dev *idev = ip6_dst_idev(skb_dst(skb));
 
+#if !defined(CONFIG_IMQ) && !defined(CONFIG_IMQ_MODULE)
 	skb->protocol = htons(ETH_P_IPV6);
 	skb->dev = dev;
+#endif
 
 	if (unlikely(idev->cnf.disable_ipv6)) {
 		IP6_INC_STATS(net, idev, IPSTATS_MIB_OUTDISCARDS);
 		kfree_skb(skb);
 		return 0;
 	}
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	/*
+	 * IMQ-patch: moved setting skb->dev and skb->protocol from
+	 * ip6_finish_output2 to fix crashing at netif_skb_features().
+	 */
+	skb->protocol = htons(ETH_P_IPV6);
+	skb->dev = dev;
+#endif
 
 	return NF_HOOK_COND(NFPROTO_IPV6, NF_INET_POST_ROUTING,
 			    net, sk, skb, NULL, dev,
@@ -446,6 +471,9 @@ int ip6_forward(struct sk_buff *skb)
 	struct inet6_skb_parm *opt = IP6CB(skb);
 	struct net *net = dev_net(dst->dev);
 	u32 mtu;
+#if defined(CONFIG_BCM_KF_MAP) && (IS_ENABLED(CONFIG_BCM_NAT46) || IS_ENABLED(CONFIG_BCM_MAP))
+	int needfrag = 0;
+#endif
 
 	if (net->ipv6.devconf_all->forwarding == 0)
 		goto error;
@@ -550,7 +578,19 @@ int ip6_forward(struct sk_buff *skb)
 
 		/* This check is security critical. */
 		if (addrtype == IPV6_ADDR_ANY ||
+#if defined(CONFIG_BCM_KF_IPV6)
+			/* 
+			 * RFC 5156: IPv4 mapped addr and IPv4-compatible addr
+			 * should not appear on the Internet. In addition,
+			 * 2001:db8::/32 and 2001:10::/28 should not appear either.
+			 */
+			(addrtype & (IPV6_ADDR_MULTICAST | IPV6_ADDR_LOOPBACK | 
+				IPV6_ADDR_COMPATv4 | IPV6_ADDR_MAPPED | 
+				IPV6_ADDR_SITELOCAL)) ||
+			isSpecialAddr(&hdr->saddr))
+#else
 		    addrtype & (IPV6_ADDR_MULTICAST | IPV6_ADDR_LOOPBACK))
+#endif
 			goto error;
 		if (addrtype & IPV6_ADDR_LINKLOCAL) {
 			icmpv6_send(skb, ICMPV6_DEST_UNREACH,
@@ -564,6 +604,23 @@ int ip6_forward(struct sk_buff *skb)
 		mtu = IPV6_MIN_MTU;
 
 	if (ip6_pkt_too_big(skb, mtu)) {
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_NAT46)
+		/*
+		 *	check and fragment MAP-T packet
+		 */
+		if (skbuff_bcm_ext_map_get(skb, map_forward) == MAP_FORWARD_MODE2)
+			needfrag = 1;
+		else
+		{
+#elif defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		/*
+		 * MAP_FORWARD_MODE2/MAP_FORWARD_MODE3 is used to fragment translated IPv6 packet
+		 * for MAP-T/MAP-E feature
+		 */
+		if ((skbuff_bcm_ext_map_get(skb, map_forward) != MAP_FORWARD_MODE2) && 
+		    (skbuff_bcm_ext_map_get(skb, map_forward) != MAP_FORWARD_MODE3))
+		{
+#endif
 		/* Again, force OUTPUT device used as source address */
 		skb->dev = dst->dev;
 		icmpv6_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
@@ -572,6 +629,17 @@ int ip6_forward(struct sk_buff *skb)
 				IPSTATS_MIB_FRAGFAILS);
 		kfree_skb(skb);
 		return -EMSGSIZE;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_NAT46)
+		}
+#elif defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		}
+		else
+			needfrag = 1;
+	}
+	else if ((skbuff_bcm_ext_map_get(skb, map_forward) == MAP_FORWARD_MODE2) && 
+			 (skb->len > (mtu-sizeof(struct frag_hdr)))) {
+		needfrag = 1;
+#endif
 	}
 
 	if (skb_cow(skb, dst->dev->hard_header_len)) {
@@ -585,6 +653,34 @@ int ip6_forward(struct sk_buff *skb)
 	/* Mangling hops number delayed to point after skb COW */
 
 	hdr->hop_limit--;
+
+#if defined(CONFIG_BCM_KF_MAP) && (IS_ENABLED(CONFIG_BCM_NAT46) || IS_ENABLED(CONFIG_BCM_MAP))
+#if IS_ENABLED(CONFIG_BCM_MAP)
+	/* as per RFC 2473 section 3.1, the IPv4 original header TTL need to be
+	 * decremented by one on an IPv4 in IPv6 encapsulation
+	 */
+	if ((skbuff_bcm_ext_map_get(skb, map_forward) == MAP_FORWARD_MODE1) ||
+	    (skbuff_bcm_ext_map_get(skb, map_forward) == MAP_FORWARD_MODE3))
+	{
+		unsigned int ip_offset = 0;
+		int protocol;
+
+		protocol = ipv6_find_hdr(skb, &ip_offset, IPPROTO_IPIP, NULL, NULL);
+		if (protocol == IPPROTO_IPIP) {
+			struct iphdr *iph;
+
+			iph = (struct iphdr *)(skb_network_header(skb) + ip_offset);
+			ip_decrease_ttl(iph);
+		}
+	}
+#endif
+
+	if (needfrag)
+	{
+		skb->ignore_df = 1;
+		return ip6_fragment(net, skb->sk, skb, ip6_forward_finish);
+	}
+#endif
 
 	return NF_HOOK(NFPROTO_IPV6, NF_INET_FORWARD,
 		       net, NULL, skb, skb->dev, dst->dev,
@@ -624,7 +720,15 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 	struct ipv6_pinfo *np = skb->sk && !dev_recursion_level() ?
 				inet6_sk(skb->sk) : NULL;
 	struct ipv6hdr *tmp_hdr;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	struct iphdr *tmp_hdr2 = NULL;
+	struct iphdr *iph = NULL;
+	struct frag_hdr *fh = NULL;
+	__be16 not_last_frag = 0;
+	int fwdmode;
+#else
 	struct frag_hdr *fh;
+#endif
 	unsigned int mtu, hlen, left, len, nexthdr_offset;
 	int hroom, troom;
 	__be32 frag_id;
@@ -662,8 +766,27 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 	}
 	if (mtu < hlen + sizeof(struct frag_hdr) + 8)
 		goto fail_toobig;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	fwdmode = skbuff_bcm_ext_map_get(skb, map_forward);
+	mtu -= hlen + (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : sizeof(struct frag_hdr));
+#else
 	mtu -= hlen + sizeof(struct frag_hdr);
+#endif
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (skbuff_bcm_ext_map_get(skb, map_id))
+		frag_id = skbuff_bcm_ext_map_get(skb, map_id);
+	else if (fwdmode == MAP_FORWARD_MODE3) {
+		tmp_hdr2 = kmemdup(skb_network_header(skb) + hlen, sizeof(struct iphdr), GFP_ATOMIC);
+		if (!tmp_hdr2) {
+			err = -ENOMEM;
+			goto fail;
+		}
+		__ip_select_ident(net, tmp_hdr2, 1);
+		frag_id = htonl(ntohs(tmp_hdr2->id));
+		kfree(tmp_hdr2);
+	} else
+#endif
 	frag_id = ipv6_select_ident(net, &ipv6_hdr(skb)->daddr,
 				    &ipv6_hdr(skb)->saddr);
 
@@ -706,7 +829,18 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 		offset = 0;
 		/* BUILD HEADER */
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		*prevhdr = fwdmode == MAP_FORWARD_MODE3 ? IPPROTO_IPIP : NEXTHDR_FRAGMENT;
+		if (fwdmode == MAP_FORWARD_MODE3) {
+			tmp_hdr2 = kmemdup(skb_network_header(skb) + hlen, sizeof(struct iphdr), GFP_ATOMIC);
+			if (!tmp_hdr2) {
+				err = -ENOMEM;
+				goto fail;
+			}
+		}
+#else
 		*prevhdr = NEXTHDR_FRAGMENT;
+#endif
 		tmp_hdr = kmemdup(skb_network_header(skb), hlen, GFP_ATOMIC);
 		if (!tmp_hdr) {
 			err = -ENOMEM;
@@ -716,15 +850,33 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 		skb_frag_list_init(skb);
 
 		__skb_pull(skb, hlen);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode == MAP_FORWARD_MODE3)
+			iph = __skb_push(skb, sizeof(struct iphdr));
+		else
+#endif
 		fh = __skb_push(skb, sizeof(struct frag_hdr));
 		__skb_push(skb, hlen);
 		skb_reset_network_header(skb);
 		memcpy(skb_network_header(skb), tmp_hdr, hlen);
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode != MAP_FORWARD_MODE3)
+		{
+#endif
 		fh->nexthdr = nexthdr;
 		fh->reserved = 0;
 		fh->frag_off = htons(IP6_MF);
 		fh->identification = frag_id;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		} else {
+			memcpy(skb_network_header(skb) + hlen, tmp_hdr2, sizeof(struct iphdr));
+			iph->tot_len = htons(first_len - hlen);
+			iph->frag_off = htons(IP_MF);
+			iph->id = htons(ntohl(frag_id));
+			ip_send_check(iph);
+		}
+#endif
 
 		first_len = skb_pagelen(skb);
 		skb->data_len = first_len - skb_headlen(skb);
@@ -738,18 +890,51 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 			if (frag) {
 				frag->ip_summed = CHECKSUM_NONE;
 				skb_reset_transport_header(frag);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+				if (fwdmode == MAP_FORWARD_MODE3)
+					iph = __skb_push(frag, sizeof(struct iphdr));
+				else
+#endif
 				fh = __skb_push(frag, sizeof(struct frag_hdr));
 				__skb_push(frag, hlen);
 				skb_reset_network_header(frag);
 				memcpy(skb_network_header(frag), tmp_hdr,
 				       hlen);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+				if (fwdmode != MAP_FORWARD_MODE3)
+				{
+#endif
 				offset += skb->len - hlen - sizeof(struct frag_hdr);
 				fh->nexthdr = nexthdr;
 				fh->reserved = 0;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+					fh->frag_off = htons(offset+skbuff_bcm_ext_map_get(skb, map_offset));
+#else
 				fh->frag_off = htons(offset);
+#endif
 				if (frag->next)
 					fh->frag_off |= htons(IP6_MF);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+					else if (skbuff_bcm_ext_map_get(skb, map_mf))
+						fh->frag_off |= htons(IP6_MF);
+#endif
 				fh->identification = frag_id;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+				} else {
+					memcpy(skb_network_header(frag) + hlen, tmp_hdr2,
+					       sizeof(struct iphdr));
+					iph->tot_len = htons(frag->len - hlen);
+					if (offset == 0)
+						ip_options_fragment(frag);
+					offset += skb->len - hlen - sizeof(struct iphdr);
+					iph->frag_off = htons(offset>>3);
+					if (frag->next)
+						iph->frag_off |= htons(IP_MF);
+					iph->id = htons(ntohl(frag_id));
+					/* Ready, complete checksum */
+					ip_send_check(iph);
+				}
+#endif
 				ipv6_hdr(frag)->payload_len =
 						htons(frag->len -
 						      sizeof(struct ipv6hdr));
@@ -770,6 +955,9 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 		}
 
 		kfree(tmp_hdr);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		kfree(tmp_hdr2);
+#endif
 
 		if (err == 0) {
 			IP6_INC_STATS(net, ip6_dst_idev(&rt->dst),
@@ -794,13 +982,25 @@ slow_path_clean:
 	}
 
 slow_path:
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	left = skb->len - hlen - (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : 0);
+	ptr = hlen + (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : 0);
+#else
 	left = skb->len - hlen;		/* Space per frame */
 	ptr = hlen;			/* Where to start from */
+#endif
 
 	/*
 	 *	Fragment the datagram.
 	 */
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (fwdmode == MAP_FORWARD_MODE3) {
+		iph = (struct iphdr *)(skb_network_header(skb) + hlen);
+		offset = (ntohs(iph->frag_off) & IP_OFFSET) << 3;
+		not_last_frag = iph->frag_off & htons(IP_MF);
+	}
+#endif
 	troom = rt->dst.dev->needed_tailroom;
 
 	/*
@@ -820,7 +1020,11 @@ slow_path:
 		}
 
 		/* Allocate buffer */
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		frag = alloc_skb(len + hlen + (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : sizeof(struct frag_hdr)) +
+#else
 		frag = alloc_skb(len + hlen + sizeof(struct frag_hdr) +
+#endif
 				 hroom + troom, GFP_ATOMIC);
 		if (!frag) {
 			err = -ENOMEM;
@@ -833,11 +1037,26 @@ slow_path:
 
 		ip6_copy_metadata(frag, skb);
 		skb_reserve(frag, hroom);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		skb_put(frag, len + hlen + (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : sizeof(struct frag_hdr)));
+#else
 		skb_put(frag, len + hlen + sizeof(struct frag_hdr));
+#endif
 		skb_reset_network_header(frag);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode != MAP_FORWARD_MODE3)
+		{
+#endif
 		fh = (struct frag_hdr *)(skb_network_header(frag) + hlen);
 		frag->transport_header = (frag->network_header + hlen +
 					  sizeof(struct frag_hdr));
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		} else {
+			iph = (struct iphdr *)(skb_network_header(frag) + hlen);
+			frag->transport_header = (frag->network_header + hlen +
+						  sizeof(struct iphdr));
+		}
+#endif
 
 		/*
 		 *	Charge the memory for the fragment to any owner
@@ -849,18 +1068,42 @@ slow_path:
 		/*
 		 *	Copy the packet header into the new buffer.
 		 */
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		skb_copy_from_linear_data(skb, skb_network_header(frag), hlen + (fwdmode == MAP_FORWARD_MODE3 ? sizeof(struct iphdr) : 0));
+#else
 		skb_copy_from_linear_data(skb, skb_network_header(frag), hlen);
+#endif
 
 		fragnexthdr_offset = skb_network_header(frag);
 		fragnexthdr_offset += prevhdr - skb_network_header(skb);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		*fragnexthdr_offset = fwdmode == MAP_FORWARD_MODE3 ? IPPROTO_IPIP : NEXTHDR_FRAGMENT;
+#else
 		*fragnexthdr_offset = NEXTHDR_FRAGMENT;
+#endif
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode != MAP_FORWARD_MODE3)
+		{
+#endif
 		/*
 		 *	Build fragment header.
 		 */
 		fh->nexthdr = nexthdr;
 		fh->reserved = 0;
 		fh->identification = frag_id;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		} else {
+			/*
+			 *	Build pre-fragment/IPv4 header.
+			 */
+			iph->frag_off = htons((offset >> 3));
+			if (offset == 0)
+				ip_options_fragment(skb);
+			iph->tot_len = htons(len + sizeof(struct iphdr));
+			iph->id = htons(ntohl(frag_id));
+		}
+#endif
 
 		/*
 		 *	Copy a block of the IP datagram.
@@ -869,9 +1112,22 @@ slow_path:
 				     len));
 		left -= len;
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode != MAP_FORWARD_MODE3)
+		{
+			fh->frag_off = htons(offset+skbuff_bcm_ext_map_get(skb, map_offset));
+#else
 		fh->frag_off = htons(offset);
+#endif
 		if (left > 0)
 			fh->frag_off |= htons(IP6_MF);
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+			else if (skbuff_bcm_ext_map_get(skb, map_mf))
+				fh->frag_off |= htons(IP6_MF);
+		} else if (left > 0 || not_last_frag) {
+				iph->frag_off |= htons(IP_MF);
+		}
+#endif
 		ipv6_hdr(frag)->payload_len = htons(frag->len -
 						    sizeof(struct ipv6hdr));
 
@@ -881,6 +1137,10 @@ slow_path:
 		/*
 		 *	Put this fragment into the sending queue.
 		 */
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		if (fwdmode == MAP_FORWARD_MODE3)
+			ip_send_check(iph);
+#endif
 		err = output(net, sk, frag);
 		if (err)
 			goto fail;
@@ -906,6 +1166,9 @@ fail:
 	kfree_skb(skb);
 	return err;
 }
+#if defined(CONFIG_BCM_KF_IPV6)
+EXPORT_SYMBOL_GPL(ip6_fragment);
+#endif
 
 static inline int ip6_rt_check(const struct rt6key *rt_key,
 			       const struct in6_addr *fl_addr,

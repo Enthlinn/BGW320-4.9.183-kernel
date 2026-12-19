@@ -2442,7 +2442,11 @@ static void layout_sections(struct module *mod, struct load_info *info)
 			if ((s->sh_flags & masks[m][0]) != masks[m][0]
 			    || (s->sh_flags & masks[m][1])
 			    || s->sh_entsize != ~0UL
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+			    || module_init_section(sname))
+#else
 			    || strstarts(sname, ".init"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 				continue;
 			s->sh_entsize = get_offset(mod, &mod->core_layout.size, s, i);
 			pr_debug("\t%s\n", sname);
@@ -2475,7 +2479,11 @@ static void layout_sections(struct module *mod, struct load_info *info)
 			if ((s->sh_flags & masks[m][0]) != masks[m][0]
 			    || (s->sh_flags & masks[m][1])
 			    || s->sh_entsize != ~0UL
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+			    || !module_init_section(sname))
+#else
 			    || !strstarts(sname, ".init"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 				continue;
 			s->sh_entsize = (get_offset(mod, &mod->init_layout.size, s, i)
 					 | INIT_OFFSET_MASK);
@@ -2793,6 +2801,18 @@ void * __weak module_alloc(unsigned long size)
 	return vmalloc_exec(size);
 }
 
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+bool __weak module_init_section(const char *name)
+{
+	return strstarts(name, ".init");
+}
+
+bool __weak module_exit_section(const char *name)
+{
+	return strstarts(name, ".exit");
+}
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
+
 #ifdef CONFIG_DEBUG_KMEMLEAK
 static void kmemleak_load_module(const struct module *mod,
 				 const struct load_info *info)
@@ -2982,7 +3002,11 @@ static int rewrite_section_headers(struct load_info *info, int flags)
 
 #ifndef CONFIG_MODULE_UNLOAD
 		/* Don't load .exit sections */
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+		if (module_exit_section(info->secstrings+shdr->sh_name))
+#else
 		if (strstarts(info->secstrings+shdr->sh_name, ".exit"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 			shdr->sh_flags &= ~(unsigned long)SHF_ALLOC;
 #endif
 	}
@@ -4439,6 +4463,14 @@ void print_modules(void)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		pr_cont(" %s%s", mod->name, module_flags(mod, buf));
+#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+		pr_cont(" init_addr(%px - %px), core_addr(%px - %px)",
+			mod->init_layout.base,
+			mod->init_layout.base + mod->init_layout.text_size,
+			mod->core_layout.base,
+			mod->core_layout.base + mod->core_layout.text_size);
+		pr_cont("\n");
+#endif
 	}
 	preempt_enable();
 	if (last_unloaded_module[0])

@@ -146,18 +146,11 @@ static int sdhci_bcm63xx_setup_baseclk(struct platform_device *pdev, void __iome
 	if( pltfm_host->clock != (base_clk_freq) )
 	{
 		/* Enable new base clock pll */
-#ifdef CONFIG_BCM_PMC
 		if( pmc_sdhci_set_base_clk(pltfm_host->clock) )
 		{
 	        	dev_err(&pdev->dev, "Cannot set platfrom clock frequency, using defaults!\n");
 		        return -EINVAL;
 		}
-#else
-		/* PMC driver not built: keep the base clock the controller
-		 * reports in its capabilities register.
-		 */
-		dev_warn(&pdev->dev, "PMC driver not built, using default base clock\n");
-#endif
 
 		/* Option 1: override baseclock in override register */
 		/* Write new base clock frequency */

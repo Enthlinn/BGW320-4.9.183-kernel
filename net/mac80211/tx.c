@@ -166,6 +166,9 @@ static __le16 ieee80211_duration(struct ieee80211_tx_data *tx,
 			break;
 		}
 		case NL80211_BAND_5GHZ:
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+		case NL80211_BAND_6GHZ:
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 			if (r->flags & IEEE80211_RATE_MANDATORY_A)
 				mrate = r->bitrate;
 			break;

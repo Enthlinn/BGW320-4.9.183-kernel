@@ -26,11 +26,7 @@ enum {
 	TCP_LISTEN,
 	TCP_CLOSING,	/* Now a valid state */
 	TCP_NEW_SYN_RECV,
-/* HACK: Enable this unconditionally (it is enabled in BCM's build system).
- *       There are static asserts failing if the enums do not match (see comment above).
- */
-/* #if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP) */
-#if 1
+#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
 	TCP_RST_WAIT,
 #endif
 

@@ -1,30 +1,92 @@
-# BCM platform integration for the k419 hybrid kernel build.
+# k419-hybrid: self-contained BCM platform integration for the
+# Merlin 4.19.183 kernel tree (vendored layout).
 #
-# Included from the kernel top-level Makefile. It mirrors what the HND
-# build system passes to the kernel (make.common + bcmkernel/Makefile.brcm_pre)
-# for the GPL driver subset vendored under vendor/broadcom.
-#
-# Header/tool variables use absolute source paths. core-y deliberately stays
-# relative to the kernel root so O= builds write objects only below objtree.
+# Layout:
+#   .                           Linux 4.19.183 + BCM KF patches
+#   vendor/broadcom/bcmkernel   BCM kernel glue (blog/nbuff/bcm_skbuff/bcm_log/...)
+#   vendor/broadcom/bcmdrivers  Broadcom drivers (from full _ext merlin tree)
+#   vendor/broadcom/shared      shared/opensource (boardparms, utils, flash, drivers)
+#   vendor/broadcom/rdp         GPL RDPA/BDMF headers used by shared drivers
+#   vendor/broadcom/router/fltr ASUS filter driver used by netfilter Kconfig
 
+KERNEL_DIR		:= $(srctree)
 BRCMDRIVERS_DIR		:= $(srctree)/vendor/broadcom/bcmdrivers
 BRCM_BOARD		:= bcm963xx
 BRCM_CHIP		:= 6858
-KERNEL_DIR		:= $(srctree)
+SHARED_DIR		:= $(srctree)/vendor/broadcom/shared
+BUILD_DIR		:= $(srctree)/vendor/broadcom
 
 INC_BRCMDRIVER_PUB_PATH	:= $(BRCMDRIVERS_DIR)/opensource/include
-INC_BRCMSHARED_PUB_PATH	:= $(srctree)/vendor/broadcom/shared/opensource/include
-INC_BRCMBOARDPARMS_PATH	:= $(BRCMDRIVERS_DIR)/opensource/include
+INC_BRCMDRIVER_PRIV_PATH := $(BRCMDRIVERS_DIR)/broadcom/include
+INC_BRCMSHARED_PUB_PATH	:= $(SHARED_DIR)/opensource/include
+INC_BRCMSHARED_PRIV_PATH := $(SHARED_DIR)/broadcom/include
+INC_FLASH_PATH		:= $(SHARED_DIR)/opensource/flash
+INC_UTILS_PATH		:= $(SHARED_DIR)/opensource/utils
+INC_BCMLIBS_PATH	:= $(BRCMDRIVERS_DIR)/broadcom/char/bcmlibs/include
 
-export BRCMDRIVERS_DIR BRCM_BOARD BRCM_CHIP KERNEL_DIR
-export INC_BRCMDRIVER_PUB_PATH INC_BRCMSHARED_PUB_PATH INC_BRCMBOARDPARMS_PATH
+export KERNEL_DIR BRCMDRIVERS_DIR BRCM_BOARD BRCM_CHIP SHARED_DIR BUILD_DIR
+export BCM_KF := y
+export INC_BRCMDRIVER_PUB_PATH INC_BRCMDRIVER_PRIV_PATH
+export INC_BRCMSHARED_PUB_PATH INC_BRCMSHARED_PRIV_PATH
+export INC_BRCMBOARDPARMS_PATH INC_FLASH_PATH INC_UTILS_PATH INC_BCMLIBS_PATH
+export CONFIG_SYSTEM := linux
+export INSTALL_DIR := $(objtree)/bcm-install
 
 LINUXINCLUDE	+= -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) \
 		   -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc \
-		   -I$(BRCMDRIVERS_DIR)/broadcom/include/$(BRCM_BOARD) \
+		   -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD) \
+		   -I$(INC_BRCMSHARED_PUB_PATH) \
 		   -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) \
+		   -I$(INC_BRCMSHARED_PUB_PATH)/rdp \
+		   -I$(INC_BRCMSHARED_PUB_PATH)/drv/phys \
+		   -I$(INC_BCMLIBS_PATH) \
+		   -I$(BRCMDRIVERS_DIR)/opensource/phy \
+		   -I$(BRCMDRIVERS_DIR)/opensource/phy/lport \
+		   -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared \
+		   -I$(BRCMDRIVERS_DIR)/broadcom/char/pon_drv/impl1 \
+		   -I$(BRCMDRIVERS_DIR)/opensource/char/fpm/impl1 \
+		   -I$(srctree)/vendor/broadcom/rdp/drivers/rdpa_gpl/include \
+		   -I$(srctree)/vendor/broadcom/rdp/drivers/rdpa_gpl/include/autogen \
+		   -I$(srctree)/vendor/broadcom/rdp/drivers/bdmf/framework \
+		   -I$(srctree)/vendor/broadcom/rdp/projects/PON_6858/target/rdp_subsystem \
+		   -I$(KERNEL_DIR)/net/bridge \
+		   -I$(KERNEL_DIR)/net/l2tp \
+		   -I$(KERNEL_DIR)/net/core \
 		   -I$(srctree)/vendor/broadcom/bcmkernel/include \
 		   -I$(srctree)/vendor/broadcom/bcmkernel/include/uapi
 
-# Build the vendored bcmdrivers as part of vmlinux, with output under O=.
-core-y		+= vendor/broadcom/bcmdrivers/
+# BCM kernel glue + bcmdrivers + selected shared sources.
+# k419-hybrid round 2: link BCM LAST (after drivers/ and net/), matching the
+# vendor Makefile.brcm_pre ordering (KBUILD_VMLINUX_MAIN += brcmdrivers-y).
+# Linking it inside core-y made BCM initcalls run before the subsystems they
+# depend on (button_init before input_init, ebt_blog_mt_init before xt_init).
+bcm-y		:= $(srctree)/vendor/broadcom/bcmkernel/ \
+		   $(BRCMDRIVERS_DIR)/ \
+		   $(SHARED_DIR)/opensource/boardparms/$(BRCM_BOARD)/ \
+		   $(SHARED_DIR)/opensource/utils/ \
+		   $(SHARED_DIR)/opensource/flash/ \
+		   $(SHARED_DIR)/opensource/drivers/
+
+# PHY/lport is built into vmlinux whenever BCM_ENET is y or m (HND rule);
+# it provides the shared phy_dev_*/mac_dev_*/crossbar_* API used by modules.
+ifneq ($(findstring _$(strip $(CONFIG_BCM_ENET))_,_m_y_),)
+bcm-y		+= $(BRCMDRIVERS_DIR)/opensource/phy/
+endif
+
+bcm-dirs	:= $(patsubst %/,%,$(filter %/,$(bcm-y)))
+vmlinux-dirs	+= $(bcm-dirs)
+vmlinux-alldirs	+= $(bcm-dirs)
+bcm-y		:= $(patsubst %/, %/built-in.a, $(bcm-y))
+KBUILD_VMLINUX_MAIN += $(bcm-y)
+export KBUILD_VMLINUX_MAIN
+$(bcm-dirs): | prepare_bcm_driver
+
+PHONY += prepare_bcm_driver
+prepare_bcm_driver:
+	$(Q)$(MAKE) -C $(BRCMDRIVERS_DIR) symlinks
+
+# vmlinux-dirs is defined after this include; add the driver symlinks as
+# an order-only prerequisite for the whole vmlinux build.
+ifneq ($(KBUILD_EXTMOD),)
+prepare: prepare_bcm_driver
+endif

@@ -31,4 +31,17 @@ source "lib/Kconfig"
 
 source "lib/Kconfig.debug"
 
-source "Kconfig.k419"
+#IGNORE_BCM_KF_EXCEPTION
+
+menu "Broadcom Specific Configurations"
+
+source "Kconfig.bcm_kf"
+source "Kconfig.bcm"
+
+endmenu
+
+config BCM_IN_KERNEL
+	bool
+	default y
+
+source "Kconfig.asus"

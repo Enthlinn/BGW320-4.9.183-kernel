@@ -133,6 +133,7 @@ EXPORT_SYMBOL(nmi_panic);
  *
  *	This function never returns.
  */
+
 void panic(const char *fmt, ...)
 {
 	static char buf[1024];
@@ -250,7 +251,6 @@ void panic(const char *fmt, ...)
 	 */
 	debug_locks_off();
 	console_flush_on_panic();
-
 	if (!panic_blink)
 		panic_blink = no_blink;
 

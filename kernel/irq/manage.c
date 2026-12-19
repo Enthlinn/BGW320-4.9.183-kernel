@@ -278,7 +278,6 @@ static bool irq_set_affinity_deactivated(struct irq_data *data,
 					 const struct cpumask *mask, bool force)
 {
 	struct irq_desc *desc = irq_data_to_desc(data);
-
 	/*
 	 * Handle irq chips which can handle affinity only in activated
 	 * state correctly
