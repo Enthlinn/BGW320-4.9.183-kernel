@@ -38,6 +38,14 @@
 #include "phy_drv_crossbar.h"
 #include "bcm_bca_leds.h"
 
+/*
+ * Program the LPORT LED serial/aggregate controls as soon as a port's
+ * network-led mapping is parsed.  On 4.19 the EGPHY port_init() path does not
+ * reach phy_dev_leds_init(), leaving ports 0-3 unconfigured while EXT3
+ * port4 still gets configured.
+ */
+extern int lport_led_init(void *leds_info);
+
 struct gpio_led_timer{
         struct timer_list timer;
         struct bca_led *bca_led;
@@ -762,6 +770,7 @@ void bca_led_request_network_leds(struct device_node *dn, bca_leds_info_t *led_i
             /* only one of the following formats are supported:                   */
             /*   networks-leds for ports with only one possible led configuration */
             /*   networks-leds-X for ports with multiple leds configurations.     */
+            lport_led_init(led_info);
             return;
         }
     }
