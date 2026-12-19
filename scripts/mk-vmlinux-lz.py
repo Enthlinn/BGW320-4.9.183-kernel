@@ -128,14 +128,16 @@ def verify(blob, kernel, la):
         raise SystemExit("mk-vmlinux-lz: LZMA 长度字段高 32 位必须为 0")
     if usize != len(kernel):
         raise SystemExit("mk-vmlinux-lz: 编码长度 %d != kernel %d" % (usize, len(kernel)))
-    # The ALONE stream still carries an LZMA end-of-stream marker after the
-    # real 64-bit size we wrote. CFE reads exactly usize bytes; Python 3.10's
-    # lzma.decompress() is stricter than newer liblzma and reports the trailing
-    # marker as "Corrupt input data". Stop the decoder after the declared
-    # uncompressed length (max_length) so verification works on all Python 3.x.
-    dec_obj = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
-    dec = dec_obj.decompress(stream, max_length=len(kernel))
-    if len(dec) != len(kernel) or dec != kernel:
+    # The payload came from Python's LZMA_ALONE encoder (unknown size +
+    # end-of-stream marker); we then overwrote the 8-byte size field with the
+    # real 32-bit length for CFE. Older liblzma (Python 3.10 / Ubuntu 22.04)
+    # reports a known-size stream that still has the original EOS marker as
+    # "Corrupt input data", while CFE stops at the declared length. Verify the
+    # exact payload bytes by temporarily restoring the canonical unknown-size
+    # field (0xFFFF...FF), which every liblzma decodes until EOS.
+    verify_stream = stream[:5] + b"\xff" * 8 + stream[13:]
+    dec = lzma.decompress(verify_stream, format=lzma.FORMAT_ALONE)
+    if dec != kernel:
         raise SystemExit("mk-vmlinux-lz: 解压结果与输入 Image 不一致")
     return dict(la=la_g, entry=ent_g, comp_len=clen_g, uncomp=len(dec),
                 lzma_props=stream[:5].hex(), lz_blob_md5=md5(blob))
