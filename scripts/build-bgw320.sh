@@ -9,6 +9,12 @@ KBUILD_OUTPUT=${KBUILD_OUTPUT:-"$OUT_DIR/kbuild"}
 CROSS_COMPILE="$TOOLROOT/gcc-5.5.0-nolibc/aarch64-linux/bin/aarch64-linux-"
 HOSTCC=${HOSTCC:-gcc-11}
 JOBS=${JOBS:-$(nproc)}
+# Kernel 4.19 scripts/setlocalversion appends "+" when the source tree is a
+# git checkout without an annotated tag unless LOCALVERSION is explicitly set
+# (even with CONFIG_LOCALVERSION_AUTO=n).  The rootfs modules and all vendor
+# modules use vermagic "4.19.183", and kmodloader looks in /lib/modules/$(uname -r),
+# so force a clean, exact release string.
+export LOCALVERSION=
 
 export LD_LIBRARY_PATH="$TOOLROOT/hostlibs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
@@ -23,6 +29,12 @@ make -C "$ROOT" O="$KBUILD_OUTPUT" ARCH=arm64 \
 make -C "$ROOT" O="$KBUILD_OUTPUT" ARCH=arm64 \
   CROSS_COMPILE="$CROSS_COMPILE" HOSTCC="$HOSTCC" quiet=quiet_ \
   -j"$JOBS" Image dtbs
+
+kernel_release=$(cat "$KBUILD_OUTPUT/include/config/kernel.release")
+if [ "$kernel_release" != "4.19.183" ]; then
+  echo "FATAL: kernel release is '$kernel_release', expected '4.19.183'" >&2
+  exit 1
+fi
 
 cp "$KBUILD_OUTPUT/arch/arm64/boot/Image" "$OUT_DIR/Image"
 cp "$KBUILD_OUTPUT/System.map" "$OUT_DIR/System.map"

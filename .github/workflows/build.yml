@@ -52,6 +52,15 @@ jobs:
       - name: Build kernel Image and DTB
         run: bash scripts/build-bgw320.sh
 
+      - name: Verify kernel release is exactly 4.19.183
+        run: |
+          set -euo pipefail
+          rel=$(cat out/kbuild/include/config/kernel.release)
+          echo "kernel.release=$rel"
+          [ "$rel" = "4.19.183" ] || { echo "FATAL: kernel release '$rel' != 4.19.183" >&2; exit 1; }
+          strings out/Image | grep -m1 '^Linux version 4.19.183 '
+          ! strings out/Image | grep -q '^Linux version 4.19.183+'
+
       - name: Wrap vmlinux.lz for the rootfs OS container
         run: |
           set -euo pipefail

@@ -63,6 +63,8 @@ TOOLROOT=/path/to/toolchain-root scripts/build-bgw320.sh
 
 `scripts/build-bgw320.sh` 会用 `configs/bgw320_505_defconfig` 跑 `olddefconfig`，再 `make Image dtbs`。生产配置已启用 BPM/ENET、nftables、IMQ、BCM KF 等；本机验证产物大小：`Image` 10,227,720 B、`System.map` 2,440,203 B、`bgw320-505.dtb` 6,301 B。
 
+> **内核 release 必须严格为 `4.19.183`（不能带 `+`）**：4.19 的 `scripts/setlocalversion` 在 git 仓库里即使 `CONFIG_LOCALVERSION_AUTO=n`，只要没有 annotated tag 且未显式设置 `LOCALVERSION`，也会自动追加 `+`，导致 `uname -r=4.19.183+`，而 rootfs 模块目录和全部厂商模块 vermagic 都是 `4.19.183`，开机 kmodloader 找不到模块、bcmlibs 加载失败、整机无网络。`scripts/build-bgw320.sh` 已强制 `export LOCALVERSION=` 并断言 `kernel.release=4.19.183`；workflow 也会再次检查 `out/Image` 中的 `Linux version 4.19.183 `，任何带 `+` 的镜像会直接 CI 失败。
+
 ### 2. rootfs 镜像（完整可刷写包）
 
 ```bash
