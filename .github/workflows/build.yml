@@ -1,19 +1,21 @@
-name: build-bgw320-kernel
+name: build-bgw320-full
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: bgw320-kernel-${{ github.ref }}
-  cancel-in-progress: true
+  group: bgw320-full-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  kernel:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -25,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc-11 g++-11 make bc bison flex libssl-dev libncurses-dev \
-            libelf-dev xz-utils ca-certificates curl gzip tar
+            libelf-dev xz-utils ca-certificates curl gzip tar python3
 
       - name: Download and verify toolchain-v1 assets
         env:
@@ -45,25 +47,240 @@ jobs:
           (cd "$assets" && sha256sum -c SHA256SUMS)
           tar --numeric-owner -xzf "$assets/gcc-5.5.0-nolibc.tar.gz" -C "$toolroot"
           tar --numeric-owner -xzf "$assets/hostlibs.tar.gz" -C "$toolroot"
-          install -m 0755 "$assets/cmplzma-x86_64" "$toolroot/bin/cmplzma"
-          install -m 0755 "$assets/lzmacmd-x86_64" "$toolroot/bin/lzmacmd"
           echo "TOOLROOT=$toolroot" >> "$GITHUB_ENV"
-          echo "CMPLZMA=$toolroot/bin/cmplzma" >> "$GITHUB_ENV"
 
-      - name: Build Image, DTB and vmlinux.lz
+      - name: Build kernel Image and DTB
         run: bash scripts/build-bgw320.sh
+
+      - name: Wrap vmlinux.lz for the rootfs OS container
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python3 scripts/mk-vmlinux-lz.py \
+            --kernel out/Image --out build/vmlinux.lz \
+            --la 0x80000 --json build/vmlinux-lz.json
+          test -s build/vmlinux.lz
+          echo "vmlinux.lz: $(stat -c%s build/vmlinux.lz) bytes"
+
+      - name: Verify prebuilt rootfs DTB
+        run: |
+          set -euo pipefail
+          echo "954140cde7b6c2e03019d556b9764d7d  prebuilt/96858-rdpa419.dtb" | md5sum -c -
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bgw320-505-kernel-${{ github.sha }}
+          name: kernel-4.19.183-bgw320-505
           path: |
             out/Image
             out/System.map
             out/bgw320-505.dtb
             out/.config
-            out/vmlinux.lz
             out/SHA256SUMS
+            build/vmlinux.lz
+            build/vmlinux-lz.json
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
+
+  rootfs-image:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install rootfs assembly dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 squashfs-tools xz-utils ca-certificates curl gzip tar coreutils
+
+      - name: Download kernel artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-4.19.183-bgw320-505
+          path: in-kernel
+
+      - name: Fetch pinned ImmortalWrt 25.12.2 armsr/armv8 base rootfs
+        run: bash scripts/fetch-base.sh "$GITHUB_WORKSPACE/cache"
+
+      - name: Assemble 201326592-byte rootfs image with embedded kernel+DTB
+        run: |
+          bash scripts/build-rootfs.sh \
+            --base "$GITHUB_WORKSPACE/cache/immortalwrt-25.12.2-armsr-armv8-rootfs.tar.gz" \
+            --kernel-lz "$GITHUB_WORKSPACE/in-kernel/build/vmlinux.lz" \
+            --dtb "$GITHUB_WORKSPACE/prebuilt/96858-rdpa419.dtb" \
+            --out-dir "$GITHUB_WORKSPACE/out-rootfs"
+
+      - name: Verify rootfs size, embedded kernel+DTB container, and no bootfs writes
+        run: |
+          set -euo pipefail
+          f=$(ls out-rootfs/*.img | head -1)
+          echo "rootfs=$f size=$(stat -c%s "$f")"
+          [ "$(stat -c%s "$f")" = 201326592 ] || { echo "FATAL: rootfs size mismatch" >&2; exit 1; }
+          python3 scripts/mk-os-container.py --check "$f"
+          grep -E '^os_(container|kernel)_' out-rootfs/BUILD-INFO.txt
+          if sed -n '/^platform_do_upgrade()/,/^}/p' rootfs/files/lib/upgrade/platform.sh | grep -q 'BOOTFS_TARGET'; then
+            echo "FATAL: upgrade platform.sh still writes bootfs" >&2; exit 1
+          fi
+          (cd out-rootfs && sha256sum ./*.img BUILD-INFO.txt os-container.bin os-container.json > SHA256SUMS)
+
+      - name: Upload rootfs image
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-image-201326592
+          path: |
+            out-rootfs/*.img
+            out-rootfs/BUILD-INFO.txt
+            out-rootfs/os-container.bin
+            out-rootfs/os-container.json
+            out-rootfs/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [kernel, rootfs-image]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Download kernel artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-4.19.183-bgw320-505
+          path: in-kernel
+
+      - name: Download rootfs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: rootfs-image-201326592
+          path: in-rootfs
+
+      - name: Work out package version
+        id: ver
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            ver="${GITHUB_REF#refs/tags/}"
+          else
+            ver="$(date -u +%Y%m%d)-$(git rev-parse --short=8 HEAD)"
+          fi
+          ver=$(printf '%s' "$ver" | tr -c 'A-Za-z0-9._-' '-')
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$ver"
+
+      - name: Assemble rootfs-only flashable package
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          set -euo pipefail
+          base="bgw320-505-4.19.183-$VER"
+          rootfs=$(ls in-rootfs/*.img | head -1)
+          mkdir -p "stage/$base/flash"
+
+          install -m 0644 "$rootfs" "stage/$base/rootfs.img"
+          rootfs_md5=$(md5sum "stage/$base/rootfs.img" | cut -d' ' -f1)
+          kernel_md5=$(md5sum in-kernel/out/Image | cut -d' ' -f1)
+          container_md5=$(sed -n 's/^os_container_md5=//p' in-rootfs/BUILD-INFO.txt)
+          container_off=$(sed -n 's/^os_container_offset=//p' in-rootfs/BUILD-INFO.txt)
+          built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          commit=$(git rev-parse HEAD)
+
+          cat > "stage/$base/VERSION" <<EOF
+          version=$VER
+          kernel=4.19.183
+          built_utc=$built
+          commit=$commit
+          rootfs_size=201326592
+          rootfs_md5=$rootfs_md5
+          kernel_Image_md5=$kernel_md5
+          os_container_offset=$container_off
+          os_container_md5=$container_md5
+          bootfs=untouched
+          EOF
+
+          cat > "stage/$base/flash/install.sh" <<'INSTALL'
+          #!/bin/bash
+          # install.sh -- 把 4.19.183 rootfs.img 写到 BGW320-505 的非活动槽。
+          # 内核 + DTB 已内嵌在 rootfs.img 的 0x08000000 OS 容器中；
+          # bootfs 分区（p2/p6）不写、不克隆、保持原样（CFE 0033 基线）。
+          #
+          #   ./flash/install.sh --host root@<板子IP>                  # 只打印命令（dry-run）
+          #   ./flash/install.sh --host root@<板子IP> --apply          # 真刷（会自动重启切槽）
+          #
+          # 依赖：ssh/scp 免密到板子 root；板子当前运行的是本仓库的 4.19.183 系统。
+          # sysupgrade 会校验 201326592 B 镜像、写入非活动槽 rootfs (p3/p7)、
+          # 回读 md5，然后只 bump mdata 的 seq 切换槽位；bootfs 完全不动。
+          set -euo pipefail
+
+          HERE=$(cd -- "$(dirname -- "$0")/.." && pwd)
+          ROOTFS=$HERE/rootfs.img
+          VERSION_F=$HERE/VERSION
+          HOST=""
+          APPLY=0
+
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              --host) HOST=${2:?--host root@IP}; shift 2 ;;
+              --apply) APPLY=1; shift ;;
+              -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+              *) echo "unknown argument: $1" >&2; exit 2 ;;
+            esac
+          done
+          [ -n "$HOST" ] || { echo "用法: $0 --host root@<板子IP> [--apply]" >&2; exit 2; }
+          [ -f "$ROOTFS" ] || { echo "FATAL: missing $ROOTFS" >&2; exit 1; }
+          [ -f "$VERSION_F" ] || { echo "FATAL: missing $VERSION_F" >&2; exit 1; }
+          [ "$(stat -c%s "$ROOTFS")" = 201326592 ] || { echo "FATAL: rootfs.img size is not 201326592" >&2; exit 1; }
+
+          want_rootfs=$(sed -n 's/^rootfs_md5=//p' "$VERSION_F")
+          got_rootfs=$(md5sum "$ROOTFS" | cut -d' ' -f1)
+          echo "rootfs md5 $got_rootfs (期望 $want_rootfs)"
+          [ "$got_rootfs" = "$want_rootfs" ] || { echo "FATAL: rootfs.img 与 VERSION 不符，包已损坏" >&2; exit 1; }
+
+          if [ "$APPLY" != 1 ]; then
+            echo "dry-run：将执行以下命令（加 --apply 真刷；不会写 bootfs p2/p6）："
+            echo "  scp \"$ROOTFS\" $HOST:/tmp/sysupgrade.img"
+            echo "  ssh $HOST 'echo $want_rootfs > /tmp/sysupgrade.md5'"
+            echo "  ssh $HOST 'sync; sysupgrade -n /tmp/sysupgrade.img'"
+            exit 0
+          fi
+
+          scp "$ROOTFS" "$HOST:/tmp/sysupgrade.img"
+          ssh "$HOST" "echo $want_rootfs > /tmp/sysupgrade.md5"
+          ssh "$HOST" 'sync; sysupgrade -n /tmp/sysupgrade.img'
+          echo "已提交 sysupgrade：rootfs 写入非活动槽，mdata 切换槽位，bootfs 保持不动。"
+          INSTALL
+          chmod 0755 "stage/$base/flash/install.sh"
+          cp README.md "stage/$base/README.md"
+          (cd "stage/$base" && sha256sum rootfs.img VERSION flash/install.sh README.md > SHA256SUMS)
+          tar czf "bgw320-505-4.19.183-$VER.tar.gz" -C stage "$base"
+          ls -lh "bgw320-505-4.19.183-$VER.tar.gz"
+          cat "stage/$base/VERSION"
+
+      - name: Upload full package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-package-${{ steps.ver.outputs.ver }}
+          path: bgw320-505-4.19.183-${{ steps.ver.outputs.ver }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" "bgw320-505-4.19.183-${{ steps.ver.outputs.ver }}.tar.gz" \
+            --title "BGW320-505 4.19.183 ${GITHUB_REF_NAME}" \
+            --generate-notes

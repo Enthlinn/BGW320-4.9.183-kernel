@@ -133,3 +133,30 @@ all.config
 
 # Kdevelop4
 *.kdev4
+
+# Full-package build outputs and local caches
+/out/
+/out-rootfs/
+/build/
+/cache/
+/prebuilt/openclash/out/
+/.toolchain/
+__pycache__/
+*.pyc
+
+# Package payloads are intentional binaries/archives and must not be hidden by
+# the kernel source rules above (rootfs overlay, module tarball, OpenClash core,
+# firmware, DTB binaries).
+!/rootfs/
+!/rootfs/**
+!/prebuilt/
+!/prebuilt/**
+!/scripts/mk-vmlinux-lz.py
+!/scripts/mk-os-container.py
+!/scripts/mkdtb_rdpa.py
+!/scripts/fetch-toolchain.sh
+!/vendor/broadcom/bcmdrivers/broadcom/char/bpm/impl1/bcm_bpm.o
+!/vendor/broadcom/bcmdrivers/opensource/phy/prebuilt/
+!/vendor/broadcom/bcmdrivers/opensource/phy/prebuilt/**
+!/vendor/broadcom/bcmdrivers/opensource/phy/firmware/
+!/vendor/broadcom/bcmdrivers/opensource/phy/firmware/**

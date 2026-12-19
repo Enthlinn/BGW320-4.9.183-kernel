@@ -1,0 +1,18 @@
+#!/bin/sh
+# Early HW watchdog feeder, sourced by /etc/preinit before procd/rc.d run, so
+# the board survives procd startup stalls (~271 s hard reset otherwise).
+# Handed over by /etc/init.d/hwwd-pet (S13) which pkills it and starts the
+# procd-managed instance. hwwd-pet never exits on its own: start exactly one.
+# 4.19.183 (k419): the merlin 4.19 board driver has no hwpet ioctls 0x40/0x41;
+# the generic BCM96xxx /dev/watchdog (fed by procd) is the watchdog there.
+# NOTE: this file is SOURCED by /etc/preinit; never use exit here (it aborts
+# preinit before 80_mount_root/overlay setup -> no /data, no network).
+case "$(uname -r)" in
+4.19.*)
+	: ;;
+*)
+	if [ -x /usr/bin/hwwd-pet ]; then
+		/usr/bin/hwwd-pet >/dev/null 2>&1 &
+	fi
+	;;
+esac

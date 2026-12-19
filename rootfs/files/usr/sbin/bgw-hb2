@@ -1,0 +1,33 @@
+#!/bin/sh
+# /usr/sbin/bgw-hb2 - reboot forensic logger (60 s cadence)
+# 由 /etc/init.d/bgw-hb2 (S18, procd) 拉起；原板侧路径是 /data/hb2.sh。
+# Records: uptime, panic count, bridge-nf triple, atf, mem, load, sfp0/eth0 state,
+#          hwpet status, last 3 dmesg lines. Keeps last 4000 lines.
+LOG=/data/hb.log
+BOOTID=/data/boot.id
+[ -f "$BOOTID" ] || echo 0 > "$BOOTID"
+while :; do
+  t=$(date '+%F %T')
+  up=$(cut -d' ' -f1 /proc/uptime)
+  # 只数真正的内核崩溃：早先的宽匹配 'panic|Oops|Call trace|BUG:' 会把既有的
+  # "skbuff: bgw-skb: bad head=... + Call trace" 告警算成 panic（hb.log 里长期显示 panic=2，
+  # 实际从未 panic 过）。Call trace 本身不是崩溃标记，必须排除。
+  pn=$(dmesg | grep -cE 'Kernel panic - not syncing|Unable to handle kernel|Internal error: Oops|BUG: unable to handle|kernel BUG at|Oops - undefined instruction')
+  # 既有的 bgw-skb 告警（nft 下发规则时命中，非致命）单独计数，保持可见性但不计入 panic
+  skbw=$(dmesg | grep -c 'bgw-skb: bad head=')
+  bnf=$(cat /proc/sys/net/bridge/bridge-nf-call-iptables 2>/dev/null)$(cat /proc/sys/net/bridge/bridge-nf-call-ip6tables 2>/dev/null)$(cat /proc/sys/net/bridge/bridge-nf-call-arptables 2>/dev/null)
+  atf=$(/opt/wifi/bin/wl -i wl0 ampdu_atf_us 2>/dev/null | awk '{print $1}')
+  mem=$(free -m | awk '/Mem:/{print $3"/"$2}')
+  ld=$(cut -d' ' -f1-3 /proc/loadavg)
+  sfp=$(cat /sys/class/net/sfp0/carrier 2>/dev/null || echo -)
+  spd=$(cat /sys/class/net/sfp0/speed 2>/dev/null || echo -)
+  e0=$(cat /sys/class/net/eth0/carrier 2>/dev/null || echo -)
+  hp=$(cat /proc/bgwhwpet 2>/dev/null | tr '\n' ',' | cut -c1-80)
+  dl=$(dmesg | tail -3 | tr '\n' '|' | cut -c1-240)
+  printf '%s up=%s panic=%s skbwarn=%s bnf=%s atf=%s mem=%s ld=%s sfp=%s/%s eth0=%s hp=[%s] dm=[%s]\n' \
+    "$t" "$up" "$pn" "$skbw" "$bnf" "$atf" "$mem" "$ld" "$sfp" "$spd" "$e0" "$hp" "$dl" >> "$LOG"
+  if [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -gt 4000 ]; then
+    tail -2000 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+  fi
+  sleep 60
+done

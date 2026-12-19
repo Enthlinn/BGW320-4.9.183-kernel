@@ -1,0 +1,439 @@
+#!/bin/sh
+# S98bgw-5g-ap v3 (2026-11-30) -- v2 + netifd coexistence: bands whose
+# uci wireless.radioN.disabled=0 are owned by /lib/netifd/wireless.uc and skipped.
+#
+# Encryption is driven by ONE file on the persistent /data partition (never in
+# the rootfs image), one line per band:
+#     <iface>:<passphrase>[:wpa3]
+# e.g.  wl2:BgwTest2026          -> WPA2-PSK / CCMP / WPA-PSK
+#       wl2:BgwTest2026:wpa3     -> SAE + ieee80211w=1 (NOT yet tested on this dhd)
+#
+# No file, no line for that band, or a passphrase whose length is not 8..63:
+# that band stays OPEN (wpa=0) -- byte-for-byte the old behaviour.  If an
+# encrypted AP does not come up, this script rolls that band back to open and
+# logs it, so the AP can never fail to start because of wifi-secret.
+# The audit log records iface + mode + passphrase LENGTH only, never the secret.
+# 4.19.183 (k419): vendor 4.19 wl/dhd needs the Broadcom AP-arming sequence
+# (radio on -> sleep 3 -> wl down -> unique MAC -> chanspec/ssid -> wl up ->
+# ip link up -> ap 1 -> bss up retry) plus a lock pass after bridge join.
+# netifd's wireless.uc is gated off on 4.19, so S98 owns all three bands there
+# (regardless of wireless.radioN.disabled). Open AP is served by the firmware
+# directly; vendor hostapd is started only when /data/system/wifi-secret has a
+# valid passphrase, and only after the firmware AP is armed (PARITY.md §3).
+# 4.1.45 path below is unchanged (IS419=0).
+# v2 (2026-12-18): 4.19 branch suppresses wl stderr for status parsing (the
+# 32-bit /opt/wifi/bin/wl loader prints the 64-bit /etc/ld.so.preload
+# libfixrng warning on every call, which broke bss=up compare and forced
+# 15s+10s retries per band), logs command rc on failure, and sets the vendor
+# 2.4G capability "bw_cap 2g 3" before wl chanspec on wl2 so 6l can stick.
+# v3 (2026-12-18): 4.19 only -- wl1 (5.8G radio) now runs on the 5.5GHz
+# ch100/160 DFS channel as SSID BGW-5.5G (0xe872); DFS CAC is performed by
+# the dongle firmware (~60 s, AP beacons start at ISM), and lock419 retries
+# once if the DFS chanspec falls back on the first lock.  The 4.1.45 path
+# (ap wl1 149/80 BGW-5.8G) is unchanged.
+IS419=0
+case "$(uname -r)" in 4.19.*) IS419=1 ;; esac
+L=/opt/wifi/glibc/lib/ld-linux.so.3
+P=/opt/wifi/glibc/lib
+B=/opt/wifi/bin/hostapd.bin
+W=/opt/wifi/bin/wl
+D=/data/system
+SEC=$D/wifi-secret
+LOG=$D/bgw-wifi-enc.log
+note() {
+echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null
+}
+# keep the audit log small: rotate at 64 KiB, retain the last 16 KiB
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 65536 ]; then
+tail -c 16384 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"
+fi
+ap() {
+I=$1; C=$2; M=$3; S=$4
+# --- netifd coexistence (v3, 2026-11-30) ---------------------------------
+# If uci marks this band enabled (wireless.radioN.disabled=0), netifd's
+# /lib/netifd/wireless.uc owns it -> never start a second hostapd on it.
+# disabled=1 (or no wifi-device section) keeps the old behaviour: S98 owns it
+# and /data/system/wifi-secret still applies.
+case "$I" in wl0) R=radio0 ;; wl1) R=radio1 ;; wl2) R=radio2 ;; *) R= ;; esac
+if [ "$IS419" != 1 ] && [ -n "$R" ] && [ "$(uci -q get wireless.$R.disabled)" = "0" ]; then
+note "$I: wireless.$R.disabled=0 -> netifd owns it, skipping"
+return 0
+fi
+# --- v4 (2026-11-30): bandwidth/channel from uci on the fallback path -----
+# Same mapping as netifd's /lib/netifd/wireless.uc chanspec_for(), so uci
+# wireless.radioN.{channel,htmode} stays the ONE source of truth even when
+# this script owns the band (radio disabled=1).  The driver keeps a wider
+# chanspec that user space programmed before hostapd starts (S15 pin gone).
+#   HT20/NOHT/VHT20/HE20 -> <chan>      HT40/VHT40/HE40 -> <chan>l
+#   VHT80/HE80           -> <chan>/80   VHT160/HE160   -> <chan>/160
+CS=
+if [ -n "$R" ]; then
+	UC=$(uci -q get wireless.$R.channel)
+	UM=$(uci -q get wireless.$R.htmode)
+	UH=$(uci -q get wireless.$R.hwmode)
+	[ -n "$UC" ] && C=$UC
+	case "$UH" in 11a) M=a ;; 11g) M=g ;; 11b) M=b ;; esac
+	case "$UM" in
+	HT40|VHT40|HE40) CS="${C}l" ;;
+	VHT80|HE80) CS="${C}/80" ;;
+	VHT160|HE160) CS="${C}/160" ;;
+	*) CS="$C" ;;
+	esac
+fi
+# -------------------------------------------------------------------------
+# Program the chanspec with the BSS down, then re-arm AP mode (the same order
+# wireless.uc uses; setting it on a live BSS is unreliable on this dhd).
+if [ -n "$CS" ]; then
+	$W -i "$I" ap 0 >/dev/null 2>&1
+	$W -i "$I" chanspec "$CS" >/dev/null 2>&1
+	$W -i "$I" ap 1 >/dev/null 2>&1
+fi
+F2=$D/hapd.$I.conf
+PW=; W3=; NL=0
+if [ -s "$SEC" ]; then
+LN=$(while IFS= read -r l; do
+case "$l" in ''|'#'*) continue ;; esac
+case "$l" in "$I":*) printf '%s' "$l"; break ;; esac
+done < "$SEC" 2>/dev/null)
+if [ -n "$LN" ]; then
+PW=${LN#"$I":}
+case "$PW" in *:wpa3) W3=1; PW=${PW%:wpa3} ;; esac
+# drop CR and surrounding blanks (read+IFS trims space/tab)
+PW=$(printf '%s\n' "$PW" | { read -r x; printf '%s' "$x"; } 2>/dev/null)
+NL=${#PW}
+if [ "$NL" -lt 8 ] || [ "$NL" -gt 63 ]; then
+note "$I: invalid passphrase length ($NL) -> open"
+PW=; W3=; NL=0
+fi
+fi
+fi
+[ -n "$PW" ] && ENC=1 || ENC=0
+mkconf() {
+echo interface=$I > $F2
+echo driver=nl80211 >> $F2
+echo ssid=$S >> $F2
+echo hw_mode=$M >> $F2
+echo channel=$C >> $F2
+if [ "$1" = 1 ]; then
+echo wpa=2 >> $F2
+if [ "$W3" = 1 ]; then
+echo wpa_key_mgmt=SAE >> $F2
+echo ieee80211w=1 >> $F2
+else
+echo wpa_key_mgmt=WPA-PSK >> $F2
+fi
+echo rsn_pairwise=CCMP >> $F2
+printf 'wpa_passphrase=%s\n' "$PW" >> $F2
+else
+echo wpa=0 >> $F2
+fi
+echo auth_algs=1 >> $F2
+}
+start() {
+$L --library-path $P $B -B -f "$D/hapd-$I.log" "$F2"
+sleep 3
+}
+bssup() {
+$W -i "$I" bss 2>/dev/null | grep -q 'up'
+}
+brctl delif br-lan $I 2>/dev/null
+ip link set $I down
+mkconf $ENC
+start
+if [ "$ENC" = 1 ]; then
+n=0
+until bssup; do
+n=$((n+1))
+[ $n -ge 3 ] && break
+sleep 2
+done
+if ! bssup; then
+note "$I: wpa=2 did not come up -> rollback to open"
+for p in $(pgrep -f hostapd.bin 2>/dev/null); do
+grep -qa "hapd.$I.conf" /proc/$p/cmdline 2>/dev/null && kill $p 2>/dev/null
+done
+sleep 1
+ip link set $I down
+mkconf 0
+start
+ENC=0; PW=; NL=0
+fi
+fi
+if [ "$ENC" = 1 ]; then
+if [ "$W3" = 1 ]; then note "$I: wpa=2 SAE passlen=$NL"; else note "$I: wpa=2 WPA2-PSK passlen=$NL"; fi
+else
+note "$I: wpa=0 (open)"
+fi
+brctl addif br-lan $I
+ip link set $I up
+}
+
+# ---- 4.19.183 (k419) vendor wl/dhd 3-band AP -------------------------------
+LOG419=$D/bgw-wifi419.log
+note419() {
+	echo "$(date '+%F %T') $*" >> "$LOG419" 2>/dev/null
+	echo "BGW-5GAP-419: $*"
+}
+band_cfg() {
+	# $1 iface, $2 default channel, $3 default hw mode; sets _C/_M/_CS
+	_I=$1; _C=$2; _M=$3; _CS=; _UC=; _UM=; _UH=
+	case "$_I" in wl0) _R=radio0 ;; wl1) _R=radio1 ;; wl2) _R=radio2 ;; *) _R= ;; esac
+	if [ -n "$_R" ]; then
+		_UC=$(uci -q get wireless.$_R.channel)
+		_UM=$(uci -q get wireless.$_R.htmode)
+		_UH=$(uci -q get wireless.$_R.hwmode)
+		[ -n "$_UC" ] && _C=$_UC
+		case "$_UH" in 11a) _M=a ;; 11g) _M=g ;; 11b) _M=b ;; esac
+	fi
+	case "$_UM" in
+	HT40|VHT40|HE40) _CS="${_C}l" ;;
+	VHT80|HE80) _CS="${_C}/80" ;;
+	VHT160|HE160) _CS="${_C}/160" ;;
+	*) _CS="$_C" ;;
+	esac
+}
+mac419() {
+	_HW=$(cat /sys/class/net/eth0/address 2>/dev/null)
+	case "$_HW" in
+	[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]) ;;
+	*) _HW=02:00:00:00:00:37 ;;
+	esac
+	_P5=$(echo "$_HW" | cut -d: -f1-5)
+	_L6=$(printf '%d' "0x$(echo "$_HW" | cut -d: -f6)")
+	case "$1" in wl0) _OFF=2 ;; wl1) _OFF=6 ;; wl2) _OFF=10 ;; *) _OFF=2 ;; esac
+	printf '%s:%02x' "$_P5" $(( (_L6 + _OFF) & 255 ))
+}
+secret419() {
+	# parse /data/system/wifi-secret for iface $1; sets PW/W3/NL
+	_I=$1; PW=; W3=; NL=0
+	[ -s "$SEC" ] || return 0
+	_LN=$(while IFS= read -r l; do
+		case "$l" in ''|'#'*) continue ;; esac
+		case "$l" in "$_I":*) printf '%s' "$l"; break ;; esac
+	done < "$SEC" 2>/dev/null)
+	[ -n "$_LN" ] || return 0
+	PW=${_LN#"$_I":}
+	case "$PW" in *:wpa3) W3=1; PW=${PW%:wpa3} ;; esac
+	PW=$(printf '%s\n' "$PW" | { read -r x; printf '%s' "$x"; } 2>/dev/null)
+	NL=${#PW}
+	if [ "$NL" -lt 8 ] || [ "$NL" -gt 63 ]; then
+		note419 "$_I: invalid passphrase length ($NL) -> open"
+		PW=; W3=; NL=0
+	fi
+}
+arm419() {
+	_I=$1; _CS=$2; _S=$3; _MAC=$(mac419 "$_I")
+	$W -i "$_I" ap 0 >/dev/null 2>&1
+	$W -i "$_I" radio on >/dev/null 2>&1
+	sleep 3
+	$W -i "$_I" down >/dev/null 2>&1
+	ip link set "$_I" down 2>/dev/null
+	ip link set "$_I" address "$_MAC" 2>/dev/null
+	_rc_bw=0
+	if [ "$_I" = wl2 ]; then
+		# 3175 vendor wifi_script.sh and wlWifi-BGW320-500-HMX.sh set
+		# "bw_cap 2g 3" before chanspec for 2.4G; vendor 4.19 dhd defaults
+		# bw_cap 2g to 0x1 (20MHz), which downgrades "chanspec 6l" to 6.
+		$W -i "$_I" bw_cap 2g 3 >/dev/null 2>&1; _rc_bw=$?
+	fi
+	$W -i "$_I" chanspec "$_CS" >/dev/null 2>&1; _rc_cs=$?
+	$W -i "$_I" ssid "$_S" >/dev/null 2>&1; _rc_ssid=$?
+	$W -i "$_I" up >/dev/null 2>&1; _rc_up=$?
+	ip link set "$_I" up 2>/dev/null
+	$W -i "$_I" ap 1 >/dev/null 2>&1; _rc_ap=$?
+	_n=0; _rc_bss=0; _bss=
+	while [ "$_n" -lt 15 ]; do
+		$W -i "$_I" bss up >/dev/null 2>&1; _rc_bss=$?
+		_bss=$($W -i "$_I" bss 2>/dev/null)
+		[ "$_bss" = "up" ] && break
+		_n=$((_n+1)); sleep 1
+	done
+	_got=$($W -i "$_I" chanspec 2>/dev/null)
+	_bw=$($W -i "$_I" bw_cap 2g 2>/dev/null)
+	note419 "$_I: arm ssid=$_S want=$_CS got=$_got bss=$_bss mac=$(cat /sys/class/net/$_I/address 2>/dev/null) tries=$_n bw2g=$_bw rc(cs=$_rc_cs ssid=$_rc_ssid up=$_rc_up ap=$_rc_ap bss=$_rc_bss bw=$_rc_bw)"
+	if [ "$_bss" != "up" ] || [ "$_rc_cs" -ne 0 ] || [ "$_rc_up" -ne 0 ] || [ "$_rc_ap" -ne 0 ] || [ "$_rc_bw" -ne 0 ]; then
+		note419 "$_I: WARNING arm failure (bss=$_bss rc_cs=$_rc_cs rc_ssid=$_rc_ssid rc_up=$_rc_up rc_ap=$_rc_ap rc_bss=$_rc_bss rc_bw=$_rc_bw); wl stderr suppressed (32-bit wl vs 64-bit libfixrng preload)"
+	fi
+	if [ "$_I" = wl2 ] && [ "$_CS" = "6l" ]; then
+		case "$_got" in
+		*0x1808*) ;;
+		*) note419 "$_I: WARNING 2.4G 40MHz not active: want=6l got=$_got bw_cap2g=$_bw" ;;
+		esac
+	fi
+}
+lock419() {
+	_I=$1; _CS=$2; _S=$3
+	$W -i "$_I" down >/dev/null 2>&1
+	_rc_bw=0
+	if [ "$_I" = wl2 ]; then
+		$W -i "$_I" bw_cap 2g 3 >/dev/null 2>&1; _rc_bw=$?
+	fi
+	$W -i "$_I" chanspec "$_CS" >/dev/null 2>&1; _rc_cs=$?
+	$W -i "$_I" ssid "$_S" >/dev/null 2>&1
+	$W -i "$_I" up >/dev/null 2>&1
+	ip link set "$_I" up 2>/dev/null
+	$W -i "$_I" ap 1 >/dev/null 2>&1
+	_n=0; _rc_bss=0; _bss=
+	while [ "$_n" -lt 10 ]; do
+		$W -i "$_I" bss up >/dev/null 2>&1; _rc_bss=$?
+		_bss=$($W -i "$_I" bss 2>/dev/null)
+		[ "$_bss" = "up" ] && break
+		_n=$((_n+1)); sleep 1
+	done
+	_got=$($W -i "$_I" chanspec 2>/dev/null)
+	# v3: on the 5GHz DFS channel (100/160) the first lock can fall back to the
+	# prior chanspec; re-do the down/chanspec/up/ap/bss sequence once.
+	if [ "$_I" = wl1 ] && [ "$_CS" = "100/160" ]; then
+		case "$_got" in
+		*0xe872*) ;;
+		*)
+			note419 "$_I: WARNING 5.5G ch100/160 not active after lock (got=$_got); retry lock"
+			$W -i "$_I" down >/dev/null 2>&1
+			$W -i "$_I" chanspec "$_CS" >/dev/null 2>&1; _rc_cs=$?
+			$W -i "$_I" ssid "$_S" >/dev/null 2>&1
+			$W -i "$_I" up >/dev/null 2>&1
+			$W -i "$_I" ap 1 >/dev/null 2>&1
+			_n=0; _rc_bss=0; _bss=
+			while [ "$_n" -lt 10 ]; do
+				$W -i "$_I" bss up >/dev/null 2>&1; _rc_bss=$?
+				_bss=$($W -i "$_I" bss 2>/dev/null)
+				[ "$_bss" = "up" ] && break
+				_n=$((_n+1)); sleep 1
+			done
+			_got=$($W -i "$_I" chanspec 2>/dev/null)
+			note419 "$_I: lock retry got=$_got bss=$_bss tries=$_n rc(cs=$_rc_cs bss=$_rc_bss)"
+		esac
+	fi
+	_bw=$($W -i "$_I" bw_cap 2g 2>/dev/null)
+	note419 "$_I: lock got=$_got bss=$_bss tries=$_n bw2g=$_bw rc(cs=$_rc_cs bss=$_rc_bss bw=$_rc_bw)"
+	if [ "$_bss" != "up" ] || [ "$_rc_cs" -ne 0 ] || [ "$_rc_bw" -ne 0 ]; then
+		note419 "$_I: WARNING lock failure (bss=$_bss rc_cs=$_rc_cs rc_bss=$_rc_bss rc_bw=$_rc_bw); wl stderr suppressed (32-bit wl vs 64-bit libfixrng preload)"
+	fi
+	if [ "$_I" = wl2 ] && [ "$_CS" = "6l" ]; then
+		case "$_got" in
+		*0x1808*) ;;
+		*) note419 "$_I: WARNING 2.4G 40MHz not active after lock: want=6l got=$_got bw_cap2g=$_bw" ;;
+		esac
+	fi
+}
+mkconf419() {
+	_I=$1; _C=$2; _M=$3; _S=$4; _F=$D/hapd.$_I.conf
+	echo interface=$_I > "$_F"
+	echo driver=nl80211 >> "$_F"
+	echo ssid=$_S >> "$_F"
+	echo hw_mode=$_M >> "$_F"
+	echo channel=$_C >> "$_F"
+	if [ -n "$PW" ]; then
+		echo wpa=2 >> "$_F"
+		if [ "$W3" = 1 ]; then
+			echo wpa_key_mgmt=SAE >> "$_F"
+			echo ieee80211w=1 >> "$_F"
+		else
+			echo wpa_key_mgmt=WPA-PSK >> "$_F"
+		fi
+		echo rsn_pairwise=CCMP >> "$_F"
+		printf 'wpa_passphrase=%s\n' "$PW" >> "$_F"
+	else
+		echo wpa=0 >> "$_F"
+	fi
+	echo auth_algs=1 >> "$_F"
+	echo "$_F"
+}
+wifi419() {
+	mkdir -p "$D"
+	note419 "=== 4.19 3-band AP start ==="
+	_n=0
+	while [ "$_n" -lt 20 ]; do
+		[ -e /sys/class/net/wl0/address ] && [ -e /sys/class/net/wl1/address ] && \
+			[ -e /sys/class/net/wl2/address ] && break
+		_n=$((_n+1)); sleep 1
+	done
+	if [ ! -e /sys/class/net/wl0/address ] || [ ! -e /sys/class/net/wl1/address ] || \
+	   [ ! -e /sys/class/net/wl2/address ]; then
+		note419 "wl netdevs missing (wl0/1/2); skip AP bring-up"
+		return 0
+	fi
+	_n=0
+	while [ "$_n" -lt 30 ] && [ ! -d /sys/class/net/br-lan ]; do
+		sleep 1; _n=$((_n+1))
+	done
+	note419 "br-lan present after ${_n}s: $([ -d /sys/class/net/br-lan ] && echo yes || echo no)"
+	# Phase 1: arm firmware AP on all three bands (order wl2, wl0, wl1)
+	for _spec in "wl2 6 g BGW-2.4G" "wl0 36 a BGW-5.4G" "wl1 100 a BGW-5.5G"; do
+		set -- $_spec
+		band_cfg "$1" "$2" "$3"
+		arm419 "$1" "$_CS" "$4"
+	done
+	# Phase 2: bridge them (netifd creates br-lan, wireless.uc is gated off)
+	for _I in wl2 wl0 wl1; do
+		brctl delif br-lan "$_I" >/dev/null 2>&1
+		if brctl addif br-lan "$_I" >/dev/null 2>&1 || ip link set "$_I" master br-lan 2>/dev/null; then
+			note419 "$_I: added to br-lan"
+		else
+			note419 "$_I: FAILED to add to br-lan"
+		fi
+		ip link set "$_I" up 2>/dev/null
+	done
+	sleep 2
+	# Phase 3: lock pass after bridge join (firmware ACS can move to DFS)
+	for _spec in "wl2 6 g BGW-2.4G" "wl0 36 a BGW-5.4G" "wl1 100 a BGW-5.5G"; do
+		set -- $_spec
+		band_cfg "$1" "$2" "$3"
+		lock419 "$1" "$_CS" "$4"
+	done
+	sleep 2
+	# Phase 4: WPA2 only if wifi-secret has a valid passphrase (armed AP first)
+	for _spec in "wl2 6 g BGW-2.4G" "wl0 36 a BGW-5.4G" "wl1 100 a BGW-5.5G"; do
+		set -- $_spec
+		_I=$1; _S=$4
+		band_cfg "$_I" "$2" "$3"
+		secret419 "$_I"
+		if [ -n "$PW" ]; then
+			for p in $(pgrep -f hostapd.bin 2>/dev/null); do
+				grep -qa "hapd.$_I.conf" /proc/$p/cmdline 2>/dev/null && kill $p 2>/dev/null
+			done
+			sleep 1
+			_F=$(mkconf419 "$_I" "$_C" "$_M" "$_S")
+			$L --library-path $P $B -B -f "$D/hapd-$_I.log" "$_F"
+			sleep 3
+			if pgrep -f "hapd.$_I.conf" >/dev/null 2>&1; then
+				if [ "$W3" = 1 ]; then
+					note419 "$_I: wpa=2 SAE passlen=$NL hostapd=alive bss=$($W -i "$_I" bss 2>/dev/null)"
+				else
+					note419 "$_I: wpa=2 WPA2-PSK passlen=$NL hostapd=alive bss=$($W -i "$_I" bss 2>/dev/null)"
+				fi
+			else
+				note419 "$_I: hostapd did not stay alive -> rollback to open AP"
+				$W -i "$_I" ssid "$_S" >/dev/null 2>&1; _rc_ssid=$?
+				$W -i "$_I" ap 1 >/dev/null 2>&1; _rc_ap=$?
+				_n=0; _rc_bss=0; _bss=
+				while [ "$_n" -lt 10 ]; do
+					$W -i "$_I" bss up >/dev/null 2>&1; _rc_bss=$?
+					_bss=$($W -i "$_I" bss 2>/dev/null)
+					[ "$_bss" = "up" ] && break
+					_n=$((_n+1)); sleep 1
+				done
+				note419 "$_I: open fallback ssid=$_S bss=$_bss rc(ssid=$_rc_ssid ap=$_rc_ap bss=$_rc_bss)"
+			fi
+		else
+			note419 "$_I: wpa=0 (open, firmware AP) ssid=$_S bss=$($W -i "$_I" bss 2>/dev/null)"
+		fi
+	done
+	for _I in wl0 wl1 wl2; do
+		note419 "final $_I chanspec=$($W -i "$_I" chanspec 2>/dev/null) bss=$($W -i "$_I" bss 2>/dev/null) ssid=$($W -i "$_I" ssid 2>/dev/null) mac=$(cat /sys/class/net/$_I/address 2>/dev/null)"
+	done
+	note419 "5g5 wl1 dfs=$($W -i wl1 dfs_status 2>/dev/null | tr '\n' ' ' | cut -c1-120)"
+	note419 "=== 4.19 3-band AP done ==="
+}
+
+if [ "$IS419" = 1 ]; then
+	# 4.19.183: netifd's /lib/netifd/wireless.uc owns all three radios now
+	# (arm/lock + vendor hostapd + br-lan + LuCI status/config).  Do not arm
+	# or restart hostapd here, or it would fight netifd/LuCI.
+	note419 "4.19: vendor AP managed by netifd wireless.uc (LuCI); S98 AP start skipped"
+else
+	ap wl2 6 g BGW-2.4G
+	ap wl0 36 a BGW-5.4G
+	ap wl1 149 a BGW-5.8G
+fi
+exit 0

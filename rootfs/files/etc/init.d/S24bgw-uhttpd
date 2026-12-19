@@ -1,0 +1,98 @@
+#!/bin/sh /etc/rc.common
+# S24bgw-uhttpd -- 4.19 k419 v7: migrate the hard-coded uhttpd listen_http.
+#
+# 背景（v6 上板实测）：/etc/config/uhttpd 曾把 listen_http 写死为
+#   192.168.1.254:80。用户把 LAN 改成 192.168.2.254/24 后，uhttpd 仍绑在
+#   192.168.1.254（netstat 实证），Web 访问 192.168.2.254:80 被拒绝。
+# 本脚本（START=24，S20network 之后、S50uhttpd 之前）检查
+# uhttpd.main.listen_http：若仍是旧硬编码地址 192.168.1.254，或与当前
+# network.lan.ipaddr 不一致，则改成标准 wildcard 监听
+# (0.0.0.0:<port> + [::]:<port>)，uci commit uhttpd；如果 uhttpd 已在运行
+# 则重启使新监听立即生效。wildcard/loopback/与当前 LAN IP 一致的条目原样
+# 保留；幂等：已经是 wildcard 时不做任何写入、不重启、不刷日志。
+# 仅 4.19 生效；4.1.45 分支零改动。
+START=24
+STOP=95
+LOG=/data/system/bgw-uhttpd.log
+
+note() {
+	mkdir -p /data/system 2>/dev/null
+	echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null
+	logger -t bgw-uhttpd "$*" 2>/dev/null
+}
+
+start() {
+	case "$(uname -r)" in
+	4.19.*) ;;
+	*) return 0 ;;
+	esac
+	[ -f /etc/config/uhttpd ] || return 0
+	LAN=$(uci -q get network.lan.ipaddr 2>/dev/null | tr -d ' \t\r\n')
+	# uci get 返回空格分隔的完整列表；uci show 在多个 list 值时会输出到同一行
+	# （形如 listen_http='0.0.0.0:80' '[::]:80'），旧的按行 sed 会误判为空并
+	# 每次启动重写/刷日志，破坏“已 wildcard 时零写入”的幂等性。
+	_vals=$(uci -q get uhttpd.main.listen_http 2>/dev/null)
+	_new=""
+	_changed=0
+	_add() {
+		[ -n "$1" ] || return 0
+		case " $_new " in *" $1 "*) return 0 ;; esac
+		_new="${_new:+$_new }$1"
+	}
+	if [ -z "$_vals" ]; then
+		_changed=1
+		_add '0.0.0.0:80'
+		_add '[::]:80'
+	else
+		for v in $_vals; do
+			case "$v" in
+			\[*\]:*)
+				_host="${v%%]:*}]"
+				_port="${v##*]:}"
+				;;
+			*:*)
+				_host="${v%:*}"
+				_port="${v##*:}"
+				;;
+			*)
+				_host="$v"
+				_port=80
+				;;
+			esac
+			[ -n "$_port" ] || _port=80
+			_bad=0
+			case "$_host" in
+			0.0.0.0|'[::]'|::|127.0.0.1|localhost|'') ;;
+			192.168.1.254) _bad=1 ;;
+			*) [ "$_host" = "$LAN" ] || _bad=1 ;;
+			esac
+			if [ "$_bad" = 1 ]; then
+				_changed=1
+				_add "0.0.0.0:$_port"
+				_add "[::]:$_port"
+			else
+				_add "$v"
+			fi
+		done
+	fi
+	[ "$_changed" = 1 ] || return 0
+	uci -q delete uhttpd.main.listen_http
+	for x in $_new; do
+		uci -q add_list "uhttpd.main.listen_http=$x"
+	done
+	if ! uci -q commit uhttpd; then
+		note "FAIL: uci commit uhttpd failed (lan=$LAN old='$_vals' want='$_new')"
+		return 0
+	fi
+	note "migrated uhttpd listen_http: '$_vals' -> '$_new' (lan=${LAN:-unset})"
+	if pidof uhttpd >/dev/null 2>&1; then
+		if /etc/init.d/uhttpd restart >/dev/null 2>&1; then
+			note "uhttpd restarted"
+		else
+			note "WARN: uhttpd restart rc=$?"
+		fi
+	fi
+	return 0
+}
+
+stop() { return 0; }
