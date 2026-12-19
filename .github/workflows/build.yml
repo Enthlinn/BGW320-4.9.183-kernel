@@ -315,27 +315,25 @@ jobs:
             tag="${GITHUB_REF_NAME}"
             title="BGW320-505 4.19.183 ${tag}"
             extra_assets=("$tgz")
+            latest_args=()
           else
             tag="latest"
             title="BGW320-505 4.19.183 最新云编译 (${VER})"
             extra_assets=()
+            latest_args=(--latest)
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" "$fw_path" "$sums_path" "${extra_assets[@]}" \
               --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
-              --title "$title" --notes-file release-notes.md
+              --title "$title" --notes-file release-notes.md "${latest_args[@]}"
           elif [[ "$tag" == "latest" ]]; then
             gh release create "$tag" "$fw_path" "$sums_path" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "$title" --notes-file release-notes.md
+              --title "$title" --notes-file release-notes.md --latest
           else
             gh release create "$tag" "$fw_path" "$sums_path" "${extra_assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$title" --notes-file release-notes.md
-          fi
-          if [[ "$tag" == "latest" ]]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/latest" \
-              -f make_latest=true >/dev/null
           fi
           echo "Published $fw_name to release $tag"
