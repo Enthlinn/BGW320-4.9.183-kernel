@@ -10,7 +10,8 @@
 #   scripts/modes.txt              non-0644/0755 modes (git cannot store them)
 #
 # Output:
-#   out/install-rootfs-4.19.183-k419.img    squashfs (xz, 128K blocks) padded
+#   out/immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img
+#                                           squashfs (xz, 128K blocks) padded
 #                                           to exactly 201,326,592 bytes
 #   out/BUILD-INFO.txt                      tool versions + hashes for the run
 #
@@ -58,14 +59,15 @@
 #                      tree after files/ + prebuilt modules + modes (used for
 #                      out-of-tree payloads such as 4.19 modules/firmware;
 #                      empty default = no effect).  Same as --extra-overlay.
-#   BGW_IMAGE_NAME     output image filename (default install-rootfs-4.19.183-k419.img)
+#   BGW_IMAGE_NAME     output image filename
+#                      (default immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img)
 set -euo pipefail
 umask 022
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BASE_NAME="immortalwrt-25.12.2-armsr-armv8-rootfs.tar.gz"
 BASE_SHA256="${BGW_BASE_SHA256:-406f7fd685eb33440afa4cbab1bc87a715cad7e4639569e8d31b25333f5c8b36}"
-IMAGE_NAME="${BGW_IMAGE_NAME:-install-rootfs-4.19.183-k419.img}"
+IMAGE_NAME="${BGW_IMAGE_NAME:-immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img}"
 IMAGE_SIZE=201326592
 # md5 with the equal-length-scrubbed prebuilt/ set + exact (.repro) overlay
 EXPECTED_MD5="26d69426c509c7868266e8dc8eb28895"

@@ -14,13 +14,15 @@
 #   prebuilt/96858-rdpa419.dtb
 #   out-rootfs/
 #
-# The output is always 201,326,592 bytes. The bootfs partition (p2/p6) is NOT
-# part of this package and is never modified by the image or upgrade script.
+# The default output image is
+#   immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img
+# and is always 201,326,592 bytes. The bootfs partition (p2/p6) is NOT part of
+# this package and is never modified by the image or upgrade script.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 OUT_DIR=${OUT_DIR:-$ROOT/out-rootfs}
-IMAGE_NAME=${BGW_IMAGE_NAME:-install-rootfs-4.19.183-k419.img}
+IMAGE_NAME=${BGW_IMAGE_NAME:-immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img}
 BASE=${BGW_BASE_TARBALL:-$ROOT/cache/immortalwrt-25.12.2-armsr-armv8-rootfs.tar.gz}
 KERNEL_LZ=${KERNEL_LZ:-$ROOT/out/vmlinux.lz}
 DTB=${BGW_DTB:-$ROOT/prebuilt/96858-rdpa419.dtb}

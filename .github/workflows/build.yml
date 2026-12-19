@@ -130,7 +130,7 @@ jobs:
       - name: Upload rootfs image
         uses: actions/upload-artifact@v4
         with:
-          name: rootfs-image-201326592
+          name: immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade
           path: |
             out-rootfs/*.img
             out-rootfs/BUILD-INFO.txt
@@ -142,7 +142,7 @@ jobs:
 
   release:
     needs: [kernel, rootfs-image]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -163,7 +163,7 @@ jobs:
       - name: Download rootfs artifact
         uses: actions/download-artifact@v4
         with:
-          name: rootfs-image-201326592
+          name: immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade
           path: in-rootfs
 
       - name: Work out package version
@@ -186,10 +186,12 @@ jobs:
           set -euo pipefail
           base="bgw320-505-4.19.183-$VER"
           rootfs=$(ls in-rootfs/*.img | head -1)
+          fw_name=$(basename "$rootfs")
           mkdir -p "stage/$base/flash"
 
-          install -m 0644 "$rootfs" "stage/$base/rootfs.img"
-          rootfs_md5=$(md5sum "stage/$base/rootfs.img" | cut -d' ' -f1)
+          install -m 0644 "$rootfs" "stage/$base/$fw_name"
+          rootfs_md5=$(md5sum "stage/$base/$fw_name" | cut -d' ' -f1)
+          rootfs_sha256=$(sha256sum "stage/$base/$fw_name" | cut -d' ' -f1)
           kernel_md5=$(md5sum in-kernel/out/Image | cut -d' ' -f1)
           container_md5=$(sed -n 's/^os_container_md5=//p' in-rootfs/BUILD-INFO.txt)
           container_off=$(sed -n 's/^os_container_offset=//p' in-rootfs/BUILD-INFO.txt)
@@ -201,8 +203,10 @@ jobs:
           kernel=4.19.183
           built_utc=$built
           commit=$commit
+          rootfs_image=$fw_name
           rootfs_size=201326592
           rootfs_md5=$rootfs_md5
+          rootfs_sha256=$rootfs_sha256
           kernel_Image_md5=$kernel_md5
           os_container_offset=$container_off
           os_container_md5=$container_md5
@@ -211,8 +215,9 @@ jobs:
 
           cat > "stage/$base/flash/install.sh" <<'INSTALL'
           #!/bin/bash
-          # install.sh -- 把 4.19.183 rootfs.img 写到 BGW320-505 的非活动槽。
-          # 内核 + DTB 已内嵌在 rootfs.img 的 0x08000000 OS 容器中；
+          # install.sh -- 把 4.19.183 rootfs 镜像写到 BGW320-505 的非活动槽。
+          # 镜像默认名：immortalwrt-bcmbca-bcm96858-bgw320-505-squashfs-sysupgrade.img
+          # 内核 + DTB 已内嵌在镜像的 0x08000000 OS 容器中；
           # bootfs 分区（p2/p6）不写、不克隆、保持原样（CFE 0033 基线）。
           #
           #   ./flash/install.sh --host root@<板子IP>                  # 只打印命令（dry-run）
@@ -224,7 +229,6 @@ jobs:
           set -euo pipefail
 
           HERE=$(cd -- "$(dirname -- "$0")/.." && pwd)
-          ROOTFS=$HERE/rootfs.img
           VERSION_F=$HERE/VERSION
           HOST=""
           APPLY=0
@@ -238,14 +242,17 @@ jobs:
             esac
           done
           [ -n "$HOST" ] || { echo "用法: $0 --host root@<板子IP> [--apply]" >&2; exit 2; }
-          [ -f "$ROOTFS" ] || { echo "FATAL: missing $ROOTFS" >&2; exit 1; }
           [ -f "$VERSION_F" ] || { echo "FATAL: missing $VERSION_F" >&2; exit 1; }
-          [ "$(stat -c%s "$ROOTFS")" = 201326592 ] || { echo "FATAL: rootfs.img size is not 201326592" >&2; exit 1; }
+          FW_NAME=$(sed -n 's/^rootfs_image=//p' "$VERSION_F")
+          [ -n "$FW_NAME" ] || { echo "FATAL: rootfs_image missing in $VERSION_F" >&2; exit 1; }
+          ROOTFS=$HERE/$FW_NAME
+          [ -f "$ROOTFS" ] || { echo "FATAL: missing $ROOTFS" >&2; exit 1; }
+          [ "$(stat -c%s "$ROOTFS")" = 201326592 ] || { echo "FATAL: $FW_NAME size is not 201326592" >&2; exit 1; }
 
           want_rootfs=$(sed -n 's/^rootfs_md5=//p' "$VERSION_F")
           got_rootfs=$(md5sum "$ROOTFS" | cut -d' ' -f1)
           echo "rootfs md5 $got_rootfs (期望 $want_rootfs)"
-          [ "$got_rootfs" = "$want_rootfs" ] || { echo "FATAL: rootfs.img 与 VERSION 不符，包已损坏" >&2; exit 1; }
+          [ "$got_rootfs" = "$want_rootfs" ] || { echo "FATAL: $FW_NAME 与 VERSION 不符，包已损坏" >&2; exit 1; }
 
           if [ "$APPLY" != 1 ]; then
             echo "dry-run：将执行以下命令（加 --apply 真刷；不会写 bootfs p2/p6）："
@@ -262,8 +269,26 @@ jobs:
           INSTALL
           chmod 0755 "stage/$base/flash/install.sh"
           cp README.md "stage/$base/README.md"
-          (cd "stage/$base" && sha256sum rootfs.img VERSION flash/install.sh README.md > SHA256SUMS)
+          (cd "stage/$base" && sha256sum "$fw_name" VERSION flash/install.sh README.md > SHA256SUMS)
           tar czf "bgw320-505-4.19.183-$VER.tar.gz" -C stage "$base"
+          cat > release-notes.md <<EOF
+          **BGW320-505 4.19.183 云编译固件**
+
+          - 固件镜像: $fw_name (201,326,592 B)
+          - SHA-256: $rootfs_sha256
+          - MD5: $rootfs_md5
+          - 内核: 4.19.183，已内嵌在 rootfs 的 0x08000000 OS 容器中
+          - bootfs (p2/p6): 保持原样不动，不包含在本镜像中
+          - 构建版本: $VER
+          - 构建提交: $commit
+          - 构建记录: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          刷机：下载上面的固件镜像后，在板子上执行
+          scp $fw_name root@<板子IP>:/tmp/sysupgrade.img
+          ssh root@<板子IP> 'echo $rootfs_md5 > /tmp/sysupgrade.md5'
+          ssh root@<板子IP> 'sync; sysupgrade -n /tmp/sysupgrade.img'
+          升级脚本只写非活动槽的 rootfs 并 bump mdata，不写 bootfs。
+          EOF
           ls -lh "bgw320-505-4.19.183-$VER.tar.gz"
           cat "stage/$base/VERSION"
 
@@ -275,12 +300,42 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Create GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Publish rootfs image to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ steps.ver.outputs.ver }}
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" "bgw320-505-4.19.183-${{ steps.ver.outputs.ver }}.tar.gz" \
-            --title "BGW320-505 4.19.183 ${GITHUB_REF_NAME}" \
-            --generate-notes
+          base="bgw320-505-4.19.183-$VER"
+          fw_name=$(sed -n 's/^rootfs_image=//p' "stage/$base/VERSION")
+          fw_path="stage/$base/$fw_name"
+          sums_path="stage/$base/SHA256SUMS"
+          tgz="bgw320-505-4.19.183-$VER.tar.gz"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            title="BGW320-505 4.19.183 ${tag}"
+            extra_assets=("$tgz")
+          else
+            tag="latest"
+            title="BGW320-505 4.19.183 最新云编译 (${VER})"
+            extra_assets=()
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$fw_path" "$sums_path" "${extra_assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "$title" --notes-file release-notes.md
+          elif [[ "$tag" == "latest" ]]; then
+            gh release create "$tag" "$fw_path" "$sums_path" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$title" --notes-file release-notes.md
+          else
+            gh release create "$tag" "$fw_path" "$sums_path" "${extra_assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$title" --notes-file release-notes.md
+          fi
+          if [[ "$tag" == "latest" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/tags/latest" \
+              -f make_latest=true >/dev/null
+          fi
+          echo "Published $fw_name to release $tag"
